@@ -1,0 +1,18 @@
+<resources>
+    <string name="app_name">GlassOS Launcher</string>
+    <string name="launcher_subtitle">Liquid Glass Home</string>
+    <string name="cd_search_apps">Search installed apps</string>
+    <string name="cd_open_settings">Open GlassOS settings</string>
+    <string name="cd_open_control_center">Open Control Center</string>
+    <string name="cd_open_lock_screen">Preview Glass Lock Screen</string>
+    <string name="cd_open_app_drawer">Open App Drawer</string>
+    <string name="cd_close_overlay">Close overlay</string>
+    <string name="cd_app_icon">App icon</string>
+    <string name="cd_folder_icon">Folder icon</string>
+    <string name="cd_reset_settings">Reset Glass and Module Settings</string>
+    <string name="cd_set_default_launcher">Set as Default Launcher</string>
+    <string name="safe_mode_title">Safe Recovery Guard Active</string>
+    <string name="safe_mode_message">GlassOS detected an unexpected startup interruption and safely fell back to low-overhead defaults.</string>
+    <string name="video_wallpaper_description">Play any selected video as a smooth looping live wallpaper behind GlassOS.</string>
+    <string name="qs_tile_control_center">GlassOS Control</string>
+</resources>

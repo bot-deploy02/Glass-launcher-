@@ -1,0 +1,6 @@
+{
+  "name": "GlassOS Launcher",
+  "description": "iOS-inspired liquid glass Android home launcher with spring physics, icon packs, Glassify processor, and crash-loop protection.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
