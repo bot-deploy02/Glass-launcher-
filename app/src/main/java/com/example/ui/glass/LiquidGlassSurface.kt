@@ -46,7 +46,7 @@ fun applyWindowBackgroundBlurSafely(
     if (activity == null || Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return
     CrashGuard.safeCall("window_blur", Unit) {
         val density = activity.resources.displayMetrics.density
-        val targetDp = if (overlayActive) (blurRadiusDp * 1.15f).coerceIn(0f, 36f) else (blurRadiusDp * 0.35f).coerceIn(0f, 18f)
+        val targetDp = if (overlayActive) (blurRadiusDp * 1.1f).coerceIn(0f, 32f) else 0f
         val px = (targetDp * density).toInt()
         activity.window?.setBackgroundBlurRadius(px)
     }
@@ -63,62 +63,31 @@ fun LiquidGlassSurface(
     borderWidth: Dp = 1.dp,
     content: @Composable BoxScope.() -> Unit
 ) {
-    val density = LocalDensity.current
+    val effectiveAlpha = (config.translucencyAlpha + if (elevated) 0.08f else 0f).coerceIn(0.08f, 0.78f)
+    val effectiveTint = extraTint ?: config.tintColor
+    val effectiveSpecular = config.specularHighlightAlpha.coerceIn(0.1f, 1f)
+    val effectiveRefraction = config.refractionIntensity.coerceIn(0f, 1f)
+    val blurFactor = ((config.blurRadiusDp * blurMultiplier) / 22f).coerceIn(0.15f, 1.35f)
 
-    val animatedAlpha by animateFloatAsState(
-        targetValue = (config.translucencyAlpha + if (elevated) 0.08f else 0f).coerceIn(0.08f, 0.78f),
-        animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
-        label = "glassAlpha"
-    )
-    val animatedTint by animateColorAsState(
-        targetValue = extraTint ?: config.tintColor,
-        animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
-        label = "glassTint"
-    )
-    val animatedSpecular by animateFloatAsState(
-        targetValue = config.specularHighlightAlpha.coerceIn(0.1f, 1f),
-        animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
-        label = "glassSpecular"
-    )
-    val animatedRefraction by animateFloatAsState(
-        targetValue = config.refractionIntensity.coerceIn(0f, 1f),
-        animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
-        label = "glassRefraction"
-    )
-    val animatedBlurDp by animateDpAsState(
-        targetValue = (config.blurRadiusDp * blurMultiplier).coerceIn(0f, 40f).dp,
-        animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
-        label = "glassBlurDp"
-    )
-
-    val blurPx = with(density) { animatedBlurDp.toPx() }
-
-    val glassRenderEffect = remember(blurPx) {
-        if (supportsRenderEffectBlur() && blurPx > 0.75f) {
-            CrashGuard.safeCall("render_effect_blur", null) {
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                    PlatformRenderEffect
-                        .createBlurEffect(blurPx, blurPx, Shader.TileMode.CLAMP)
-                        .asComposeRenderEffect()
-                } else {
-                    null
-                }
-            }
-        } else {
-            null
-        }
-    }
-
-    val borderBrush = remember(animatedSpecular, animatedTint) {
+    val borderBrush = remember(effectiveSpecular, effectiveTint) {
         Brush.linearGradient(
             colors = listOf(
-                Color.White.copy(alpha = (0.78f * animatedSpecular).coerceIn(0.15f, 0.92f)),
-                animatedTint.copy(alpha = (0.35f * animatedSpecular).coerceIn(0.08f, 0.50f)),
-                Color.White.copy(alpha = (0.14f * animatedSpecular).coerceIn(0.04f, 0.25f)),
-                Color.White.copy(alpha = (0.42f * animatedSpecular).coerceIn(0.10f, 0.55f))
+                Color.White.copy(alpha = (0.78f * effectiveSpecular).coerceIn(0.15f, 0.92f)),
+                effectiveTint.copy(alpha = (0.35f * effectiveSpecular).coerceIn(0.08f, 0.50f)),
+                Color.White.copy(alpha = (0.14f * effectiveSpecular).coerceIn(0.04f, 0.25f)),
+                Color.White.copy(alpha = (0.42f * effectiveSpecular).coerceIn(0.10f, 0.55f))
             ),
             start = Offset(0f, 0f),
             end = Offset(600f, 600f)
+        )
+    }
+
+    val topSheenBrush = remember(effectiveSpecular) {
+        Brush.verticalGradient(
+            0.0f to Color.White.copy(alpha = (0.20f * effectiveSpecular).coerceIn(0.02f, 0.28f)),
+            0.28f to Color.White.copy(alpha = (0.05f * effectiveSpecular).coerceIn(0.01f, 0.08f)),
+            0.75f to Color.Transparent,
+            1.0f to Color.White.copy(alpha = (0.06f * effectiveSpecular).coerceIn(0.01f, 0.10f))
         )
     }
 
@@ -127,71 +96,56 @@ fun LiquidGlassSurface(
             .clip(shape)
             .border(width = borderWidth, brush = borderBrush, shape = shape)
     ) {
-        // Under-layer: Hardware-accelerated RenderEffect blur (API 31+) or smooth frosted diffusion fallback
         Box(
             modifier = Modifier
                 .matchParentSize()
-                .graphicsLayer {
-                    if (glassRenderEffect != null) {
-                        renderEffect = glassRenderEffect
-                    }
-                }
                 .drawBehind {
+                    val frostScale = (0.68f + 0.34f * blurFactor).coerceIn(0.55f, 1.18f)
                     // Base atmospheric frost so legibility holds over bright or dark live wallpapers
                     drawRect(
                         color = Color(0xFF0A1326).copy(
-                            alpha = (animatedAlpha * 0.72f).coerceIn(0.10f, 0.65f)
+                            alpha = (effectiveAlpha * 0.72f * frostScale).coerceIn(0.10f, 0.72f)
                         )
                     )
                     // Synchronized liquid tinting
                     drawRect(
-                        color = animatedTint.copy(
-                            alpha = (animatedAlpha * 0.58f).coerceIn(0.06f, 0.52f)
+                        color = effectiveTint.copy(
+                            alpha = (effectiveAlpha * 0.58f * frostScale).coerceIn(0.06f, 0.58f)
                         )
                     )
                     // Liquid refraction caustic blooms
-                    if (animatedRefraction > 0.02f) {
+                    if (effectiveRefraction > 0.02f) {
+                        val rPrimary = (size.maxDimension * 0.78f).coerceAtLeast(1f)
                         drawCircle(
                             brush = Brush.radialGradient(
                                 colors = listOf(
-                                    Color.White.copy(alpha = 0.24f * animatedRefraction),
-                                    animatedTint.copy(alpha = 0.14f * animatedRefraction),
+                                    Color.White.copy(alpha = 0.24f * effectiveRefraction),
+                                    effectiveTint.copy(alpha = 0.14f * effectiveRefraction),
                                     Color.Transparent
                                 ),
                                 center = Offset(size.width * 0.18f, size.height * 0.14f),
-                                radius = (size.maxDimension * 0.75f).coerceAtLeast(1f)
+                                radius = rPrimary
                             ),
                             center = Offset(size.width * 0.18f, size.height * 0.14f),
-                            radius = (size.maxDimension * 0.75f).coerceAtLeast(1f)
+                            radius = rPrimary
                         )
+                        val rSecondary = (size.maxDimension * 0.62f).coerceAtLeast(1f)
                         drawCircle(
                             brush = Brush.radialGradient(
                                 colors = listOf(
-                                    animatedTint.copy(alpha = 0.18f * animatedRefraction),
+                                    effectiveTint.copy(alpha = 0.18f * effectiveRefraction),
                                     Color.Transparent
                                 ),
                                 center = Offset(size.width * 0.86f, size.height * 0.88f),
-                                radius = (size.maxDimension * 0.6f).coerceAtLeast(1f)
+                                radius = rSecondary
                             ),
                             center = Offset(size.width * 0.86f, size.height * 0.88f),
-                            radius = (size.maxDimension * 0.6f).coerceAtLeast(1f)
+                            radius = rSecondary
                         )
                     }
+                    // Crisp specular top sheen
+                    drawRect(brush = topSheenBrush)
                 }
-        )
-
-        // Crisp specular top sheen (stays sharp, unblurred)
-        Box(
-            modifier = Modifier
-                .matchParentSize()
-                .background(
-                    Brush.verticalGradient(
-                        0.0f to Color.White.copy(alpha = (0.20f * animatedSpecular).coerceIn(0.02f, 0.28f)),
-                        0.28f to Color.White.copy(alpha = (0.05f * animatedSpecular).coerceIn(0.01f, 0.08f)),
-                        0.75f to Color.Transparent,
-                        1.0f to Color.White.copy(alpha = (0.06f * animatedSpecular).coerceIn(0.01f, 0.10f))
-                    )
-                )
         )
 
         // Foreground crisp content

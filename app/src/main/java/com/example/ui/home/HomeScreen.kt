@@ -71,9 +71,9 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
-import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -131,8 +131,7 @@ private data class ActiveHomeDrag(
     val sourceItemId: String?,
     val item: HomeGridItemSpec,
     val app: InstalledAppInfo?,
-    val isFromDock: Boolean,
-    val pointerInRoot: Offset
+    val isFromDock: Boolean
 )
 
 private class DragSessionRef(
@@ -221,13 +220,15 @@ fun HomeScreen(
     var homeRootOrigin by remember { mutableStateOf(Offset.Zero) }
     var homeRootWidthPx by remember { mutableFloatStateOf(1f) }
     var activeDrag by remember { mutableStateOf<ActiveHomeDrag?>(null) }
+    var dragPointerInRoot by remember { mutableStateOf(Offset.Zero) }
     val dragSessionRef = remember { DragSessionRef() }
-    val itemBoundsInRoot = remember { mutableStateMapOf<String, Rect>() }
-    val cellBoundsInRoot = remember { mutableStateMapOf<String, Rect>() }
-    val pageSlotCounts = remember { mutableStateMapOf<Int, Int>() }
+    val itemBoundsInRoot = remember { HashMap<String, Rect>() }
+    val cellBoundsInRoot = remember { HashMap<String, Rect>() }
+    val pageSlotCounts = remember { HashMap<Int, Int>() }
     var dockBoundsInRoot by remember { mutableStateOf<Rect?>(null) }
 
-    val startDragSession: (ActiveHomeDrag) -> Unit = { drag ->
+    val startDragSession: (ActiveHomeDrag, Offset) -> Unit = { drag, pointerInRoot ->
+        dragPointerInRoot = pointerInRoot
         dragSessionRef.current = drag
         activeDrag = drag
     }
@@ -252,27 +253,40 @@ fun HomeScreen(
         }
     }
 
-    val currentHoverTarget = remember(activeDrag, currentHomePageIndex, pages) {
-        val drag = activeDrag ?: return@remember null
-        val homeIdx = currentHomePageIndex ?: return@remember null
-        computeDropTarget(
-            drag = drag,
-            currentPage = homeIdx,
-            pageItems = pages.getOrElse(homeIdx) { emptyList() },
-            itemBoundsInRoot = itemBoundsInRoot,
-            cellBoundsInRoot = cellBoundsInRoot,
-            dockBoundsInRoot = dockBoundsInRoot,
-            slotCount = pageSlotCounts[homeIdx]
-        )
+    val currentHoverTarget by remember(pages) {
+        derivedStateOf {
+            val drag = activeDrag ?: return@derivedStateOf null
+            val homeIdx = if (pagerState.currentPage in 1..pages.size) pagerState.currentPage - 1 else return@derivedStateOf null
+            computeDropTarget(
+                drag = drag,
+                pointer = dragPointerInRoot,
+                currentPage = homeIdx,
+                pageItems = pages.getOrElse(homeIdx) { emptyList() },
+                itemBoundsInRoot = itemBoundsInRoot,
+                cellBoundsInRoot = cellBoundsInRoot,
+                dockBoundsInRoot = dockBoundsInRoot,
+                slotCount = pageSlotCounts[homeIdx]
+            )
+        }
     }
 
     val edgeThresholdPx = with(density) { 24.dp.toPx() }
-    val nearLeftEdge = activeDrag != null &&
-        (currentHomePageIndex ?: 0) > 0 &&
-        (activeDrag!!.pointerInRoot.x - homeRootOrigin.x) < edgeThresholdPx
-    val nearRightEdge = activeDrag != null &&
-        currentHomePageIndex != null &&
-        (activeDrag!!.pointerInRoot.x - homeRootOrigin.x) > (homeRootWidthPx - edgeThresholdPx)
+    val nearLeftEdge by remember(edgeThresholdPx, pages.size) {
+        derivedStateOf {
+            val homeIdx = if (pagerState.currentPage in 1..pages.size) pagerState.currentPage - 1 else 0
+            activeDrag != null &&
+                homeIdx > 0 &&
+                (dragPointerInRoot.x - homeRootOrigin.x) < edgeThresholdPx
+        }
+    }
+    val nearRightEdge by remember(edgeThresholdPx, pages.size) {
+        derivedStateOf {
+            val homeIdx = if (pagerState.currentPage in 1..pages.size) pagerState.currentPage - 1 else null
+            activeDrag != null &&
+                homeIdx != null &&
+                (dragPointerInRoot.x - homeRootOrigin.x) > (homeRootWidthPx - edgeThresholdPx)
+        }
+    }
 
     // Auto-flip page or create a brand-new page when dragging an item into a corner/edge
     LaunchedEffect(activeDrag != null, nearLeftEdge, nearRightEdge, currentHomePageIndex, pages.size) {
@@ -304,10 +318,12 @@ fun HomeScreen(
 
     val finishActiveDragDrop: () -> Unit = {
         val finished = dragSessionRef.current ?: activeDrag
+        val finalPointer = dragPointerInRoot
         val activeHomeIdx = currentHomePageIndex
         val target = if (finished != null && activeHomeIdx != null) {
             computeDropTarget(
                 drag = finished,
+                pointer = finalPointer,
                 currentPage = activeHomeIdx,
                 pageItems = pages.getOrElse(activeHomeIdx) { emptyList() },
                 itemBoundsInRoot = itemBoundsInRoot,
@@ -381,11 +397,7 @@ fun HomeScreen(
                             val pressedChange = event.changes.firstOrNull { it.pressed }
                             if (pressedChange != null) {
                                 pressedChange.consume()
-                                val updated = drag.copy(
-                                    pointerInRoot = currentHomeRootOrigin + pressedChange.position
-                                )
-                                dragSessionRef.current = updated
-                                activeDrag = updated
+                                dragPointerInRoot = currentHomeRootOrigin + pressedChange.position
                             } else {
                                 currentFinishDragDrop()
                             }
@@ -710,7 +722,7 @@ fun HomeScreen(
             } else {
                 HorizontalPager(
                     state = pagerState,
-                    beyondViewportPageCount = totalPages.coerceIn(1, 6),
+                    beyondViewportPageCount = 1,
                     userScrollEnabled = activeDrag == null,
                     flingBehavior = PagerDefaults.flingBehavior(
                         state = pagerState,
@@ -728,10 +740,9 @@ fun HomeScreen(
                                 val pageOffset = abs(
                                     (pagerState.currentPage - pagerIndex) + pagerState.currentPageOffsetFraction
                                 ).coerceIn(0f, 1f)
-                                val pageScale = 1f - (0.032f * pageOffset)
+                                val pageScale = 1f - (0.025f * pageOffset)
                                 scaleX = pageScale
                                 scaleY = pageScale
-                                alpha = 1f - (0.14f * pageOffset)
                             }
                     ) {
                         if (pagerIndex == todayViewPageIndex) {
@@ -800,9 +811,10 @@ fun HomeScreen(
                                 ) { slotIndex, item ->
                                     val cellKey = "$pageIndex:$slotIndex"
                                     val itemKey = "$pageIndex:${item.id}"
-                                    val isSlotHovered = currentHoverTarget is HomeDropTarget.PlaceAtSlot &&
-                                        currentHoverTarget.pageIndex == pageIndex &&
-                                        currentHoverTarget.slotIndex == slotIndex
+                                    val hoverTarget = currentHoverTarget
+                                    val isSlotHovered = hoverTarget is HomeDropTarget.PlaceAtSlot &&
+                                        hoverTarget.pageIndex == pageIndex &&
+                                        hoverTarget.slotIndex == slotIndex
                                     val itemPlaceAnim = Modifier.animateItem(
                                         placementSpec = spring(
                                             dampingRatio = 0.82f,
@@ -871,9 +883,9 @@ fun HomeScreen(
                                                                 sourceItemId = item.id,
                                                                 item = item,
                                                                 app = null,
-                                                                isFromDock = false,
-                                                                pointerInRoot = rootPos
-                                                            )
+                                                                isFromDock = false
+                                                            ),
+                                                            rootPos
                                                         )
                                                     }
                                                 )
@@ -885,9 +897,9 @@ fun HomeScreen(
                                                 val inDock = prefs.dockComponents.contains(app.componentName)
                                                 val isDraggingThis = activeDrag?.sourceItemId == item.id &&
                                                     activeDrag?.sourcePageIndex == pageIndex
-                                                val isFolderMergeTarget = currentHoverTarget is HomeDropTarget.MergeIntoFolder &&
-                                                    currentHoverTarget.pageIndex == pageIndex &&
-                                                    currentHoverTarget.targetItemId == item.id
+                                                val isFolderMergeTarget = hoverTarget is HomeDropTarget.MergeIntoFolder &&
+                                                    hoverTarget.pageIndex == pageIndex &&
+                                                    hoverTarget.targetItemId == item.id
                                                 val isPlaceTarget = activeDrag != null && isSlotHovered && !isDraggingThis && !isFolderMergeTarget
 
                                                 SpringAppIconTile(
@@ -921,9 +933,9 @@ fun HomeScreen(
                                                                 sourceItemId = item.id,
                                                                 item = item,
                                                                 app = app,
-                                                                isFromDock = false,
-                                                                pointerInRoot = rootPos
-                                                            )
+                                                                isFromDock = false
+                                                            ),
+                                                            rootPos
                                                         )
                                                     },
                                                     onDragEnd = { currentFinishDragDrop() },
@@ -951,9 +963,9 @@ fun HomeScreen(
                                         is HomeGridItemSpec.Folder -> {
                                             val isDraggingThis = activeDrag?.sourceItemId == item.id &&
                                                 activeDrag?.sourcePageIndex == pageIndex
-                                            val isDropFolderTarget = currentHoverTarget is HomeDropTarget.AddToFolder &&
-                                                currentHoverTarget.pageIndex == pageIndex &&
-                                                currentHoverTarget.folderId == item.id
+                                            val isDropFolderTarget = hoverTarget is HomeDropTarget.AddToFolder &&
+                                                hoverTarget.pageIndex == pageIndex &&
+                                                hoverTarget.folderId == item.id
                                             val isPlaceTarget = activeDrag != null && isSlotHovered && !isDraggingThis && !isDropFolderTarget
 
                                             GlassFolderTile(
@@ -975,9 +987,9 @@ fun HomeScreen(
                                                             sourceItemId = item.id,
                                                             item = item,
                                                             app = null,
-                                                            isFromDock = false,
-                                                            pointerInRoot = rootPos
-                                                        )
+                                                            isFromDock = false
+                                                        ),
+                                                        rootPos
                                                     )
                                                 },
                                                 onDragEnd = { currentFinishDragDrop() },
@@ -1143,9 +1155,9 @@ fun HomeScreen(
                                 sourceItemId = null,
                                 item = HomeGridItemSpec.AppShortcut("dock_${app.componentName}", app.componentName),
                                 app = app,
-                                isFromDock = true,
-                                pointerInRoot = rootPos
-                            )
+                                isFromDock = true
+                            ),
+                            rootPos
                         )
                     },
                     onEndDockAppDrag = { currentFinishDragDrop() },
@@ -1163,11 +1175,10 @@ fun HomeScreen(
 
         // Floating dragged icon/folder preview under the finger
         activeDrag?.let { drag ->
-            val localPos = drag.pointerInRoot - homeRootOrigin
             val previewHalfPx = with(density) { 40.dp.toPx() }
-            val statusBadge = when (currentHoverTarget) {
+            val statusBadge = when (val target = currentHoverTarget) {
                 is HomeDropTarget.MergeIntoFolder -> "Create Folder"
-                is HomeDropTarget.AddToFolder -> "Add to ${currentHoverTarget.folderTitle}"
+                is HomeDropTarget.AddToFolder -> "Add to ${target.folderTitle}"
                 is HomeDropTarget.Dock -> "Move to Dock"
                 else -> if (nearRightEdge && currentHomePageIndex == pages.lastIndex) "+ New Page" else null
             }
@@ -1177,9 +1188,10 @@ fun HomeScreen(
                 modifier = Modifier
                     .zIndex(50f)
                     .offset {
+                        val ptr = dragPointerInRoot
                         IntOffset(
-                            (localPos.x - previewHalfPx).roundToInt(),
-                            (localPos.y - previewHalfPx).roundToInt()
+                            ((ptr.x - homeRootOrigin.x) - previewHalfPx).roundToInt(),
+                            ((ptr.y - homeRootOrigin.y) - previewHalfPx).roundToInt()
                         )
                     }
                     .graphicsLayer {
@@ -1337,6 +1349,7 @@ private fun IosHomeStatusBarStrip(
 
 private fun computeDropTarget(
     drag: ActiveHomeDrag,
+    pointer: Offset,
     currentPage: Int,
     pageItems: List<HomeGridItemSpec>,
     itemBoundsInRoot: Map<String, Rect>,
@@ -1344,7 +1357,6 @@ private fun computeDropTarget(
     dockBoundsInRoot: Rect?,
     slotCount: Int? = null
 ): HomeDropTarget? {
-    val pointer = drag.pointerInRoot
     if (drag.app != null && dockBoundsInRoot != null && dockBoundsInRoot.contains(pointer)) {
         return HomeDropTarget.Dock
     }

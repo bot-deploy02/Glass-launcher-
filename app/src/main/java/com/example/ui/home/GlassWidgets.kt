@@ -572,15 +572,6 @@ private fun weatherIconForCode(code: Int): ImageVector = when (code) {
 
 @Composable
 fun IosDialClockWidgetBody() {
-    var nowMs by remember { mutableStateOf(System.currentTimeMillis()) }
-    LaunchedEffect(Unit) {
-        while (true) {
-            nowMs = System.currentTimeMillis()
-            delay(1_000L)
-        }
-    }
-    val timeText = remember(nowMs) { SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(nowMs)) }
-    val secText = remember(nowMs) { SimpleDateFormat("s", Locale.getDefault()).format(Date(nowMs)) }
     val tzCity = remember {
         TimeZone.getDefault().id.substringAfterLast('/').replace('_', ' ').uppercase()
     }
@@ -617,37 +608,55 @@ fun IosDialClockWidgetBody() {
                 )
             }
         }
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(vertical = 14.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.SpaceBetween
-        ) {
-            Text(
-                text = tzCity.take(14),
-                style = MaterialTheme.typography.labelMedium.copy(
-                    fontWeight = FontWeight.Bold,
-                    letterSpacing = 0.6.sp
-                ),
-                color = Color(0xFF1C1C1E),
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-            Text(
-                text = timeText,
-                style = MaterialTheme.typography.displayMedium.copy(
-                    fontSize = 40.sp,
-                    fontWeight = FontWeight.Bold
-                ),
-                color = Color(0xFF1C1C1E)
-            )
-            Text(
-                text = secText,
-                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Medium),
-                color = Color(0xFF3A3A3C)
-            )
+        IosDialClockReadout(tzCity = tzCity)
+    }
+}
+
+@Composable
+private fun IosDialClockReadout(tzCity: String) {
+    val hmFormat = remember { SimpleDateFormat("HH:mm", Locale.getDefault()) }
+    val secFormat = remember { SimpleDateFormat("s", Locale.getDefault()) }
+    var nowMs by remember { mutableStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(Unit) {
+        while (true) {
+            nowMs = System.currentTimeMillis()
+            delay(1_000L)
         }
+    }
+    val dateObj = remember(nowMs) { Date(nowMs) }
+    val timeText = remember(nowMs / 60_000L) { hmFormat.format(dateObj) }
+    val secText = secFormat.format(dateObj)
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(vertical = 14.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.SpaceBetween
+    ) {
+        Text(
+            text = tzCity.take(14),
+            style = MaterialTheme.typography.labelMedium.copy(
+                fontWeight = FontWeight.Bold,
+                letterSpacing = 0.6.sp
+            ),
+            color = Color(0xFF1C1C1E),
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+        Text(
+            text = timeText,
+            style = MaterialTheme.typography.displayMedium.copy(
+                fontSize = 40.sp,
+                fontWeight = FontWeight.Bold
+            ),
+            color = Color(0xFF1C1C1E)
+        )
+        Text(
+            text = secText,
+            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Medium),
+            color = Color(0xFF3A3A3C)
+        )
     }
 }
 

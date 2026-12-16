@@ -42,10 +42,23 @@ import kotlin.math.sin
 
 class GlassifyProcessor(private val repository: IconPackRepository) {
 
-    private val iconCache = LruCache<String, ImageBitmap>(200)
+    private val iconCache = LruCache<String, ImageBitmap>(240)
+    @Volatile
+    private var cachedSettingsBitmap: Bitmap? = null
 
     fun invalidateCache() {
         iconCache.evictAll()
+    }
+
+    fun peekCachedIcon(
+        app: InstalledAppInfo,
+        selectedPackPackage: String?,
+        perAppIconOverride: String?,
+        glassifyEnabled: Boolean,
+        tintColorArgb: Long
+    ): ImageBitmap? {
+        val cacheKey = "${app.componentName}|${selectedPackPackage ?: ""}|${perAppIconOverride ?: ""}|$glassifyEnabled|$tintColorArgb"
+        return iconCache.get(cacheKey)
     }
 
     suspend fun resolveAppIcon(
@@ -60,7 +73,7 @@ class GlassifyProcessor(private val repository: IconPackRepository) {
 
         val processed = CrashGuard.safeCall("glassify_${app.packageName}", null) {
             if (app.isBuiltInSettings && perAppIconOverride.isNullOrBlank()) {
-                val settingsBmp = renderIosSettingsBitmap()
+                val settingsBmp = cachedSettingsBitmap ?: renderIosSettingsBitmap().also { cachedSettingsBitmap = it }
                 val finalBmp = if (glassifyEnabled) applyGlassifyEffect(settingsBmp, tintColorArgb, isFullBleedIos = true) else settingsBmp
                 return@safeCall finalBmp.asImageBitmap()
             }
@@ -375,13 +388,29 @@ fun GlassAppIcon(
     tintColorArgb: Long,
     modifier: Modifier = Modifier
 ) {
+    val initialBitmap = remember(
+        app.componentName,
+        selectedPackPackage,
+        perAppIconOverride,
+        glassifyEnabled,
+        tintColorArgb
+    ) {
+        processor.peekCachedIcon(
+            app = app,
+            selectedPackPackage = selectedPackPackage,
+            perAppIconOverride = perAppIconOverride,
+            glassifyEnabled = glassifyEnabled,
+            tintColorArgb = tintColorArgb
+        )
+    }
+
     var bitmap by remember(
         app.componentName,
         selectedPackPackage,
         perAppIconOverride,
         glassifyEnabled,
         tintColorArgb
-    ) { mutableStateOf<ImageBitmap?>(null) }
+    ) { mutableStateOf(initialBitmap) }
 
     LaunchedEffect(
         app.componentName,
@@ -390,14 +419,16 @@ fun GlassAppIcon(
         glassifyEnabled,
         tintColorArgb
     ) {
-        bitmap = withContext(Dispatchers.Default) {
-            processor.resolveAppIcon(
-                app = app,
-                selectedPackPackage = selectedPackPackage,
-                perAppIconOverride = perAppIconOverride,
-                glassifyEnabled = glassifyEnabled,
-                tintColorArgb = tintColorArgb
-            )
+        if (bitmap == null) {
+            bitmap = withContext(Dispatchers.Default) {
+                processor.resolveAppIcon(
+                    app = app,
+                    selectedPackPackage = selectedPackPackage,
+                    perAppIconOverride = perAppIconOverride,
+                    glassifyEnabled = glassifyEnabled,
+                    tintColorArgb = tintColorArgb
+                )
+            }
         }
     }
 
