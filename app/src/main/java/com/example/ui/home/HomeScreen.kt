@@ -1,8 +1,12 @@
 package com.example.ui.home
 
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.content.pm.PackageManager
+import android.hardware.camera2.CameraManager
+import android.media.AudioManager
 import android.net.Uri
 import android.os.BatteryManager
 import android.os.Build
@@ -10,21 +14,35 @@ import android.os.VibrationEffect
 import android.os.Vibrator
 import android.os.VibratorManager
 import android.text.format.DateFormat
+import android.view.KeyEvent
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -54,13 +72,26 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Apps
+import androidx.compose.material.icons.rounded.BatteryChargingFull
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Cloud
 import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.FlashlightOff
+import androidx.compose.material.icons.rounded.FlashlightOn
+import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.Home
+import androidx.compose.material.icons.rounded.MusicNote
+import androidx.compose.material.icons.rounded.Pause
+import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.SignalCellularAlt
+import androidx.compose.material.icons.rounded.SkipNext
+import androidx.compose.material.icons.rounded.SkipPrevious
 import androidx.compose.material.icons.rounded.Star
+import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material.icons.rounded.WbSunny
 import androidx.compose.material.icons.rounded.Widgets
 import androidx.compose.material.icons.rounded.Wifi
 import androidx.compose.material3.CircularProgressIndicator
@@ -70,10 +101,13 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -113,13 +147,16 @@ import com.example.safety.HomeGridItemSpec
 import com.example.safety.LauncherPrefsState
 import com.example.ui.AppContextMenuTarget
 import com.example.ui.LauncherUiState
+import com.example.ui.glass.GlassConfig
 import com.example.ui.glass.LiquidGlassPill
 import com.example.ui.glass.LiquidGlassSurface
 import com.example.ui.theme.FrostWhite
+import com.example.ui.theme.IceCyan
 import com.example.ui.theme.IosSystemBlue
 import com.example.ui.theme.IosSystemGreen
 import com.example.ui.theme.IosSystemRed
 import com.example.ui.theme.WarningAmber
+import com.example.weather.WeatherLoadState
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.util.Date
@@ -177,6 +214,7 @@ fun HomeScreen(
     onRefreshWeather: () -> Unit,
     onDismissSafeMode: () -> Unit,
     onResetSafeDefaults: () -> Unit,
+    onOpenSettings: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -194,6 +232,11 @@ fun HomeScreen(
 
     val dockApps = remember(prefs.dockComponents, uiState.appsByComponent) {
         prefs.dockComponents.mapNotNull { uiState.appsByComponent[it] }
+    }
+
+    val suggestedHomeApps = remember(uiState.installedApps, prefs.dockComponents) {
+        val nonSettings = uiState.installedApps.filterNot { it.isBuiltInSettings }
+        (dockApps + nonSettings).distinctBy { it.componentName }.take(8)
     }
 
     if (uiState.jiggleEditMode) {
@@ -381,6 +424,29 @@ fun HomeScreen(
     val currentHomeRootOrigin by rememberUpdatedState(homeRootOrigin)
     val currentFinishDragDrop by rememberUpdatedState(finishActiveDragDrop)
 
+    val sharedHomeJiggle = if (uiState.jiggleEditMode) {
+        val jiggleTransition = rememberInfiniteTransition(label = "homeJiggleClock")
+        val phase by jiggleTransition.animateFloat(
+            initialValue = -1.6f,
+            targetValue = 1.6f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 125, easing = LinearEasing),
+                repeatMode = RepeatMode.Reverse
+            ),
+            label = "homeJigglePhase"
+        )
+        phase
+    } else {
+        0f
+    }
+
+    val dragPickupScale by animateFloatAsState(
+        targetValue = if (activeDrag != null) 1.14f else 1f,
+        animationSpec = spring(dampingRatio = 0.72f, stiffness = 480f),
+        label = "dragPickupScale"
+    )
+
+    CompositionLocalProvider(LocalJigglePhase provides sharedHomeJiggle) {
     Box(
         modifier = modifier
             .fillMaxSize()
@@ -485,7 +551,10 @@ fun HomeScreen(
         ) {
         if (replaceControlCenterActive) {
             IosHomeStatusBarStrip(
-                onTapControlCenter = onOpenControlCenter
+                glassConfig = prefs.glassConfig,
+                weatherState = uiState.weatherState,
+                onTapControlCenter = onOpenControlCenter,
+                onOpenSettings = onOpenSettings
             )
         }
         // Safe Recovery Alert Banner (only visible if CrashGuard intervened)
@@ -543,8 +612,10 @@ fun HomeScreen(
         // Authentic iOS Edit Mode Top Bar: Top-left Add Widget (+) + Top-right Done + Permanent Home controls
         AnimatedVisibility(
             visible = uiState.jiggleEditMode && currentHomePageIndex != null,
-            enter = expandVertically() + fadeIn(),
-            exit = shrinkVertically() + fadeOut()
+            enter = expandVertically(spring(dampingRatio = 0.88f, stiffness = 420f)) +
+                fadeIn(spring(stiffness = 420f)),
+            exit = shrinkVertically(spring(stiffness = 440f)) +
+                fadeOut(spring(stiffness = 440f))
         ) {
             val activeHomeIdx = currentHomePageIndex ?: 0
             Column(
@@ -726,9 +797,10 @@ fun HomeScreen(
                     userScrollEnabled = activeDrag == null,
                     flingBehavior = PagerDefaults.flingBehavior(
                         state = pagerState,
+                        snapPositionalThreshold = 0.35f,
                         snapAnimationSpec = spring(
-                            dampingRatio = 0.86f,
-                            stiffness = 340f
+                            dampingRatio = 0.90f,
+                            stiffness = 420f
                         )
                     ),
                     modifier = Modifier.fillMaxSize()
@@ -743,6 +815,7 @@ fun HomeScreen(
                                 val pageScale = 1f - (0.025f * pageOffset)
                                 scaleX = pageScale
                                 scaleY = pageScale
+                                alpha = 1f - (0.14f * pageOffset)
                             }
                     ) {
                         if (pagerIndex == todayViewPageIndex) {
@@ -760,6 +833,7 @@ fun HomeScreen(
                                 onLaunchApp = onLaunchApp,
                                 onSetWeatherCity = onSetWeatherCity,
                                 onRefreshWeather = onRefreshWeather,
+                                onOpenControlCenter = onOpenControlCenter,
                                 onCycleGlassPreset = onCycleGlassPreset
                             )
                         } else if (pagerIndex == appLibraryPageIndex) {
@@ -867,13 +941,19 @@ fun HomeScreen(
                                             ) {
                                                 HomeGlassWidgetCard(
                                                     widget = item,
-                                                    glassConfig = prefs.glassConfig,
-                                                    gridColumns = prefs.gridColumns,
+                                                    prefs = prefs,
+                                                    weatherState = uiState.weatherState,
+                                                    suggestedApps = suggestedHomeApps,
+                                                    processor = processor,
                                                     jiggleMode = uiState.jiggleEditMode,
                                                     isBeingDragged = isDraggingThis,
                                                     iconRepository = iconRepository,
+                                                    onLaunchApp = onLaunchApp,
                                                     onUpdateWidget = onUpdateWidget,
                                                     onImportPhoto = onImportWidgetPhoto,
+                                                    onSetWeatherCity = onSetWeatherCity,
+                                                    onRefreshWeather = onRefreshWeather,
+                                                    onOpenControlCenter = onOpenControlCenter,
                                                     onCycleGlassPreset = onCycleGlassPreset,
                                                     onRemoveWidget = { onRemoveHomeItem(pageIndex, item.id) },
                                                     onDragStartRoot = { rootPos ->
@@ -906,6 +986,8 @@ fun HomeScreen(
                                                     app = app,
                                                     prefs = prefs,
                                                     processor = processor,
+                                                    iconSize = prefs.iconSizeDp.dp,
+                                                    showLabel = prefs.showAppLabels,
                                                     jiggleMode = uiState.jiggleEditMode,
                                                     isBeingDragged = isDraggingThis,
                                                     isFolderMergeTarget = isFolderMergeTarget,
@@ -973,6 +1055,8 @@ fun HomeScreen(
                                                 appsByComponent = uiState.appsByComponent,
                                                 prefs = prefs,
                                                 processor = processor,
+                                                iconSize = prefs.iconSizeDp.dp,
+                                                showLabel = prefs.showAppLabels,
                                                 jiggleMode = uiState.jiggleEditMode,
                                                 isBeingDragged = isDraggingThis,
                                                 isDropTarget = isDropFolderTarget,
@@ -1060,66 +1144,76 @@ fun HomeScreen(
         // Authentic iOS Page Dots + Centered Frosted Search Pill + Floating Dock
         AnimatedVisibility(
             visible = currentHomePageIndex != null,
-            enter = fadeIn(),
-            exit = fadeOut()
+            enter = fadeIn(spring(stiffness = 420f)),
+            exit = fadeOut(spring(stiffness = 420f))
         ) {
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                 Row(
-                    horizontalArrangement = Arrangement.spacedBy(7.dp),
+                    horizontalArrangement = Arrangement.spacedBy(2.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.padding(bottom = 8.dp)
+                    modifier = Modifier.padding(bottom = 4.dp)
                 ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Widgets,
-                        contentDescription = "Today View",
-                        tint = FrostWhite.copy(alpha = if (currentPagerPage == todayViewPageIndex) 1f else 0.42f),
+                    Box(
                         modifier = Modifier
-                            .size(11.dp)
-                            .clickable {
-                                scope.launch { pagerState.animateScrollToPage(todayViewPageIndex) }
-                            }
-                    )
+                            .clip(CircleShape)
+                            .clickable { scope.launch { pagerState.animateScrollToPage(todayViewPageIndex) } }
+                            .padding(horizontal = 5.dp, vertical = 6.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Widgets,
+                            contentDescription = "Today View",
+                            tint = FrostWhite.copy(alpha = if (currentPagerPage == todayViewPageIndex) 1f else 0.42f),
+                            modifier = Modifier.size(11.dp)
+                        )
+                    }
 
                     repeat(pages.size) { homeIdx ->
                         val active = currentHomePageIndex == homeIdx
                         val dotAlpha by animateFloatAsState(
                             targetValue = if (active) 1f else 0.40f,
+                            animationSpec = spring(stiffness = 420f),
                             label = "iosDotAlpha"
                         )
-                        if (homeIdx == prefs.permanentHomePageIndex) {
-                            Icon(
-                                imageVector = Icons.Rounded.Home,
-                                contentDescription = "Permanent Home Page",
-                                tint = FrostWhite.copy(alpha = if (active) 1f else 0.55f),
-                                modifier = Modifier
-                                    .size(11.dp)
-                                    .clickable {
-                                        scope.launch { pagerState.animateScrollToPage(1 + homeIdx) }
-                                    }
-                            )
-                        } else {
-                            Box(
-                                modifier = Modifier
-                                    .size(7.dp)
-                                    .clip(CircleShape)
-                                    .background(FrostWhite.copy(alpha = dotAlpha))
-                                    .clickable {
-                                        scope.launch { pagerState.animateScrollToPage(1 + homeIdx) }
-                                    }
-                            )
+                        Box(
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .clickable { scope.launch { pagerState.animateScrollToPage(1 + homeIdx) } }
+                                .padding(horizontal = 5.dp, vertical = 6.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            if (homeIdx == prefs.permanentHomePageIndex) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Home,
+                                    contentDescription = "Permanent Home Page",
+                                    tint = FrostWhite.copy(alpha = if (active) 1f else 0.55f),
+                                    modifier = Modifier.size(11.dp)
+                                )
+                            } else {
+                                Box(
+                                    modifier = Modifier
+                                        .size(7.dp)
+                                        .clip(CircleShape)
+                                        .background(FrostWhite.copy(alpha = dotAlpha))
+                                )
+                            }
                         }
                     }
 
-                    Icon(
-                        imageVector = Icons.Rounded.Apps,
-                        contentDescription = "App Library",
-                        tint = FrostWhite.copy(alpha = if (currentPagerPage == appLibraryPageIndex) 1f else 0.40f),
+                    Box(
                         modifier = Modifier
-                            .size(11.dp)
-                            .clickable {
-                                scope.launch { pagerState.animateScrollToPage(appLibraryPageIndex) }
-                            }
-                    )
+                            .clip(CircleShape)
+                            .clickable { scope.launch { pagerState.animateScrollToPage(appLibraryPageIndex) } }
+                            .padding(horizontal = 5.dp, vertical = 6.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Apps,
+                            contentDescription = "App Library",
+                            tint = FrostWhite.copy(alpha = if (currentPagerPage == appLibraryPageIndex) 1f else 0.40f),
+                            modifier = Modifier.size(11.dp)
+                        )
+                    }
                 }
 
                 IosHomeSearchPill(
@@ -1195,8 +1289,8 @@ fun HomeScreen(
                         )
                     }
                     .graphicsLayer {
-                        scaleX = 1.15f
-                        scaleY = 1.15f
+                        scaleX = dragPickupScale
+                        scaleY = dragPickupScale
                         alpha = 0.96f
                     }
             ) {
@@ -1211,6 +1305,7 @@ fun HomeScreen(
                         modifier = Modifier.size(66.dp)
                     )
                 } else {
+                    val dragItem = drag.item
                     LiquidGlassSurface(
                         config = prefs.glassConfig,
                         shape = RoundedCornerShape(18.dp),
@@ -1219,7 +1314,11 @@ fun HomeScreen(
                     ) {
                         Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                             Icon(
-                                imageVector = Icons.Rounded.Apps,
+                                imageVector = when (dragItem) {
+                                    is HomeGridItemSpec.Folder -> Icons.Rounded.Folder
+                                    is HomeGridItemSpec.Widget -> Icons.Rounded.Widgets
+                                    else -> Icons.Rounded.Apps
+                                },
                                 contentDescription = null,
                                 tint = FrostWhite,
                                 modifier = Modifier.size(28.dp)
@@ -1244,32 +1343,69 @@ fun HomeScreen(
             }
         }
     }
+    }
 }
 
 @Composable
 private fun IosHomeStatusBarStrip(
-    onTapControlCenter: () -> Unit
+    glassConfig: GlassConfig,
+    weatherState: WeatherLoadState,
+    onTapControlCenter: () -> Unit,
+    onOpenSettings: () -> Unit
 ) {
     val context = LocalContext.current
     var now by remember { mutableStateOf(Date()) }
-    var batteryPct by remember { mutableStateOf(88) }
+    var batteryPct by remember { mutableIntStateOf(88) }
     var charging by remember { mutableStateOf(false) }
+    var islandExpanded by remember { mutableStateOf(false) }
+    var torchOn by remember { mutableStateOf(false) }
 
-    LaunchedEffect(Unit) {
-        while (true) {
-            now = Date()
-            CrashGuard.safeCall("ios_bar_battery", Unit) {
-                val info = context.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
-                val level = info?.getIntExtra(BatteryManager.EXTRA_LEVEL, -1) ?: -1
-                val scale = info?.getIntExtra(BatteryManager.EXTRA_SCALE, 100) ?: 100
-                if (level >= 0 && scale > 0) {
-                    batteryPct = (level * 100) / scale
-                }
-                val status = info?.getIntExtra(BatteryManager.EXTRA_STATUS, -1) ?: -1
-                charging = status == BatteryManager.BATTERY_STATUS_CHARGING ||
-                    status == BatteryManager.BATTERY_STATUS_FULL
+    val audioManager = remember(context) {
+        context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+    }
+    var isMusicActive by remember { mutableStateOf(audioManager?.isMusicActive == true) }
+
+    DisposableEffect(context) {
+        val updateBattery: (Intent?) -> Unit = { info ->
+            val level = info?.getIntExtra(BatteryManager.EXTRA_LEVEL, -1) ?: -1
+            val scale = info?.getIntExtra(BatteryManager.EXTRA_SCALE, 100) ?: 100
+            if (level >= 0 && scale > 0) {
+                batteryPct = ((level * 100f) / scale).toInt().coerceIn(0, 100)
             }
-            delay(15_000L)
+            val status = info?.getIntExtra(BatteryManager.EXTRA_STATUS, -1) ?: -1
+            charging = status == BatteryManager.BATTERY_STATUS_CHARGING ||
+                status == BatteryManager.BATTERY_STATUS_FULL
+        }
+
+        val initialBattery = CrashGuard.safeCall("ios_bar_init_battery", null as Intent?) {
+            context.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+        }
+        updateBattery(initialBattery)
+
+        val receiver = object : BroadcastReceiver() {
+            override fun onReceive(ctx: Context?, intent: Intent?) {
+                when (intent?.action) {
+                    Intent.ACTION_BATTERY_CHANGED -> updateBattery(intent)
+                    Intent.ACTION_TIME_TICK,
+                    Intent.ACTION_TIME_CHANGED -> {
+                        now = Date()
+                        isMusicActive = audioManager?.isMusicActive == true
+                    }
+                }
+            }
+        }
+        val filter = IntentFilter().apply {
+            addAction(Intent.ACTION_BATTERY_CHANGED)
+            addAction(Intent.ACTION_TIME_TICK)
+            addAction(Intent.ACTION_TIME_CHANGED)
+        }
+        CrashGuard.safeCall("ios_bar_register", Unit) {
+            context.registerReceiver(receiver, filter)
+        }
+        onDispose {
+            CrashGuard.safeCall("ios_bar_unregister", Unit) {
+                context.unregisterReceiver(receiver)
+            }
         }
     }
 
@@ -1277,72 +1413,367 @@ private fun IosHomeStatusBarStrip(
         DateFormat.getTimeFormat(context).format(now).replace(" AM", "").replace(" PM", "")
     }
 
-    Row(
+    val dispatchMediaKey: (Int) -> Unit = { keyCode ->
+        CrashGuard.safeCall("island_media_key", Unit) {
+            audioManager?.dispatchMediaKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, keyCode))
+            audioManager?.dispatchMediaKeyEvent(KeyEvent(KeyEvent.ACTION_UP, keyCode))
+            if (keyCode == KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE) {
+                isMusicActive = !isMusicActive
+            }
+        }
+    }
+
+    if (islandExpanded) {
+        BackHandler { islandExpanded = false }
+    }
+
+    Column(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 24.dp, vertical = 10.dp),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Text(
-            text = timeLabel,
-            style = MaterialTheme.typography.labelLarge.copy(
-                fontSize = 14.sp,
-                fontWeight = FontWeight.SemiBold
+            .animateContentSize(
+                animationSpec = spring(
+                    dampingRatio = 0.80f,
+                    stiffness = 420f
+                )
             ),
-            color = FrostWhite
-        )
-
-        Column(
-            horizontalAlignment = Alignment.End,
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        Row(
             modifier = Modifier
-                .clip(RoundedCornerShape(10.dp))
-                .clickable(onClick = onTapControlCenter)
-                .padding(horizontal = 4.dp, vertical = 2.dp)
-                .testTag("ios_status_bar_cc_trigger")
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp, vertical = 8.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(5.dp)
+            Text(
+                text = timeLabel,
+                style = MaterialTheme.typography.labelLarge.copy(
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.SemiBold
+                ),
+                color = FrostWhite,
+                modifier = Modifier.widthIn(min = 48.dp)
+            )
+
+            // Interactive GlassOS Dynamic Island Capsule
+            Box(
+                modifier = Modifier
+                    .clip(CircleShape)
+                    .background(Color(0xFF0A0B0F).copy(alpha = 0.92f))
+                    .border(
+                        width = 0.75.dp,
+                        color = Color.White.copy(alpha = if (islandExpanded) 0.32f else 0.16f),
+                        shape = CircleShape
+                    )
+                    .clickable {
+                        isMusicActive = audioManager?.isMusicActive == true
+                        islandExpanded = !islandExpanded
+                    }
+                    .padding(horizontal = 12.dp, vertical = 6.dp)
+                    .testTag("dynamic_island_pill"),
+                contentAlignment = Alignment.Center
             ) {
-                Icon(
-                    imageVector = Icons.Rounded.SignalCellularAlt,
-                    contentDescription = "Signal",
-                    tint = FrostWhite,
-                    modifier = Modifier.size(14.dp)
-                )
-                Icon(
-                    imageVector = Icons.Rounded.Wifi,
-                    contentDescription = "Wi-Fi",
-                    tint = FrostWhite,
-                    modifier = Modifier.size(14.dp)
-                )
-                Box(
-                    modifier = Modifier
-                        .width(24.dp)
-                        .height(12.dp)
-                        .clip(RoundedCornerShape(3.5.dp))
-                        .background(FrostWhite.copy(alpha = 0.25f))
-                        .padding(1.5.dp),
-                    contentAlignment = Alignment.CenterStart
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth((batteryPct / 100f).coerceIn(0.12f, 1f))
-                            .height(9.dp)
-                            .clip(RoundedCornerShape(2.dp))
-                            .background(if (charging) IosSystemGreen else FrostWhite)
+                    if (isMusicActive) {
+                        Icon(
+                            imageVector = Icons.Rounded.MusicNote,
+                            contentDescription = "Now Playing",
+                            tint = IosSystemGreen,
+                            modifier = Modifier.size(13.dp)
+                        )
+                    } else if (charging) {
+                        Icon(
+                            imageVector = Icons.Rounded.BatteryChargingFull,
+                            contentDescription = "Charging",
+                            tint = IosSystemGreen,
+                            modifier = Modifier.size(13.dp)
+                        )
+                    } else if (weatherState is WeatherLoadState.Ready) {
+                        Icon(
+                            imageVector = if (weatherState.data.weatherCode <= 1) Icons.Rounded.WbSunny else Icons.Rounded.Cloud,
+                            contentDescription = null,
+                            tint = IceCyan,
+                            modifier = Modifier.size(13.dp)
+                        )
+                    } else {
+                        Box(
+                            modifier = Modifier
+                                .size(7.dp)
+                                .clip(CircleShape)
+                                .background(Color(0xFF1D2230))
+                                .border(0.7.dp, Color(0xFF3E4A6B), CircleShape)
+                        )
+                    }
+
+                    val islandText = when {
+                        isMusicActive -> "Playing"
+                        charging -> "$batteryPct%"
+                        weatherState is WeatherLoadState.Ready -> "${weatherState.data.currentTempC}°"
+                        else -> "GlassOS"
+                    }
+                    Text(
+                        text = islandText,
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold
+                        ),
+                        color = FrostWhite.copy(alpha = 0.94f),
+                        maxLines = 1
                     )
                 }
             }
-            Spacer(modifier = Modifier.height(3.dp))
-            Box(
+
+            Column(
+                horizontalAlignment = Alignment.End,
                 modifier = Modifier
-                    .width(26.dp)
-                    .height(2.5.dp)
-                    .clip(CircleShape)
-                    .background(FrostWhite.copy(alpha = 0.55f))
-            )
+                    .clip(RoundedCornerShape(10.dp))
+                    .clickable(onClick = onTapControlCenter)
+                    .padding(horizontal = 4.dp, vertical = 2.dp)
+                    .testTag("ios_status_bar_cc_trigger")
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.SignalCellularAlt,
+                        contentDescription = "Signal",
+                        tint = FrostWhite,
+                        modifier = Modifier.size(14.dp)
+                    )
+                    Icon(
+                        imageVector = Icons.Rounded.Wifi,
+                        contentDescription = "Wi-Fi",
+                        tint = FrostWhite,
+                        modifier = Modifier.size(14.dp)
+                    )
+                    Box(
+                        modifier = Modifier
+                            .width(24.dp)
+                            .height(12.dp)
+                            .clip(RoundedCornerShape(3.5.dp))
+                            .background(FrostWhite.copy(alpha = 0.25f))
+                            .padding(1.5.dp),
+                        contentAlignment = Alignment.CenterStart
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth((batteryPct / 100f).coerceIn(0.12f, 1f))
+                                .height(9.dp)
+                                .clip(RoundedCornerShape(2.dp))
+                                .background(if (charging) IosSystemGreen else FrostWhite)
+                        )
+                    }
+                }
+                Spacer(modifier = Modifier.height(3.dp))
+                Box(
+                    modifier = Modifier
+                        .width(26.dp)
+                        .height(2.5.dp)
+                        .clip(CircleShape)
+                        .background(FrostWhite.copy(alpha = 0.55f))
+                )
+            }
+        }
+
+        AnimatedVisibility(
+            visible = islandExpanded,
+            enter = expandVertically(spring(dampingRatio = 0.80f, stiffness = 420f)) +
+                fadeIn(spring(stiffness = 420f)),
+            exit = shrinkVertically(spring(stiffness = 460f)) +
+                fadeOut(spring(stiffness = 460f))
+        ) {
+            LiquidGlassSurface(
+                config = glassConfig,
+                shape = RoundedCornerShape(28.dp),
+                elevated = true,
+                blurMultiplier = 1.25f,
+                extraTint = Color(0xFF0A0F1D).copy(alpha = 0.55f),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .widthIn(max = 520.dp)
+                    .padding(horizontal = 16.dp, vertical = 4.dp)
+                    .testTag("dynamic_island_expanded")
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 14.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(38.dp)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(IosSystemBlue.copy(alpha = 0.28f)),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.MusicNote,
+                                    contentDescription = null,
+                                    tint = FrostWhite,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                            Column {
+                                Text(
+                                    text = if (isMusicActive) "Live Audio Playing" else "Media Controller",
+                                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                                    color = FrostWhite,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                val subtitleText = when (weatherState) {
+                                    is WeatherLoadState.Ready ->
+                                        "${weatherState.data.cityName} ${weatherState.data.currentTempC}° • Battery $batteryPct%"
+                                    else -> "Battery $batteryPct%" + if (charging) " (Charging)" else ""
+                                }
+                                Text(
+                                    text = subtitleText,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = FrostWhite.copy(alpha = 0.74f),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            IconButton(onClick = { dispatchMediaKey(KeyEvent.KEYCODE_MEDIA_PREVIOUS) }) {
+                                Icon(Icons.Rounded.SkipPrevious, contentDescription = "Previous Track", tint = FrostWhite)
+                            }
+                            IconButton(onClick = { dispatchMediaKey(KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE) }) {
+                                Icon(
+                                    imageVector = if (isMusicActive) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                                    contentDescription = if (isMusicActive) "Pause" else "Play",
+                                    tint = FrostWhite
+                                )
+                            }
+                            IconButton(onClick = { dispatchMediaKey(KeyEvent.KEYCODE_MEDIA_NEXT) }) {
+                                Icon(Icons.Rounded.SkipNext, contentDescription = "Next Track", tint = FrostWhite)
+                            }
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        LiquidGlassPill(
+                            config = glassConfig,
+                            extraTint = if (torchOn) Color(0xFFFFD60A).copy(alpha = 0.35f) else null,
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(CircleShape)
+                                .clickable {
+                                    val next = !torchOn
+                                    val toggled = CrashGuard.safeCall("island_torch", false) {
+                                        if (!context.packageManager.hasSystemFeature(PackageManager.FEATURE_CAMERA_FLASH)) {
+                                            false
+                                        } else {
+                                            val cm = context.getSystemService(Context.CAMERA_SERVICE) as? CameraManager
+                                            val camId = cm?.cameraIdList?.firstOrNull()
+                                            if (cm != null && camId != null) {
+                                                cm.setTorchMode(camId, next)
+                                                true
+                                            } else false
+                                        }
+                                    }
+                                    if (toggled) torchOn = next
+                                }
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                                horizontalArrangement = Arrangement.Center,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(
+                                    imageVector = if (torchOn) Icons.Rounded.FlashlightOn else Icons.Rounded.FlashlightOff,
+                                    contentDescription = "Torch",
+                                    tint = if (torchOn) Color(0xFFFFD60A) else FrostWhite,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("Torch", style = MaterialTheme.typography.labelMedium, color = FrostWhite)
+                            }
+                        }
+
+                        LiquidGlassPill(
+                            config = glassConfig,
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(CircleShape)
+                                .clickable {
+                                    islandExpanded = false
+                                    onTapControlCenter()
+                                }
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                                horizontalArrangement = Arrangement.Center,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(Icons.Rounded.Tune, contentDescription = "Control Center", tint = FrostWhite, modifier = Modifier.size(16.dp))
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("Controls", style = MaterialTheme.typography.labelMedium, color = FrostWhite)
+                            }
+                        }
+
+                        LiquidGlassPill(
+                            config = glassConfig,
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .clickable {
+                                    islandExpanded = false
+                                    onOpenSettings()
+                                }
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Settings,
+                                contentDescription = "Launcher Settings",
+                                tint = FrostWhite,
+                                modifier = Modifier
+                                    .padding(horizontal = 12.dp, vertical = 8.dp)
+                                    .size(16.dp)
+                            )
+                        }
+
+                        LiquidGlassPill(
+                            config = glassConfig,
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .clickable { islandExpanded = false }
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Close,
+                                contentDescription = "Collapse Dynamic Island",
+                                tint = FrostWhite,
+                                modifier = Modifier
+                                    .padding(horizontal = 12.dp, vertical = 8.dp)
+                                    .size(16.dp)
+                            )
+                        }
+                    }
+                }
+            }
         }
     }
 }
@@ -1495,69 +1926,87 @@ private fun IosAppLibraryPage(
 
         Spacer(modifier = Modifier.height(16.dp))
 
-        val currentCat = expandedCategory
-        if (currentCat != null) {
-            val catApps = grouped.firstOrNull { it.first == currentCat }?.second.orEmpty()
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = currentCat.title,
-                    style = MaterialTheme.typography.headlineSmall,
-                    color = FrostWhite
-                )
-                TextButton(onClick = { expandedCategory = null }) {
-                    Text("Back", color = IosSystemBlue)
-                }
-            }
-            LazyVerticalGrid(
-                columns = GridCells.Fixed(4),
-                contentPadding = PaddingValues(vertical = 12.dp),
-                verticalArrangement = Arrangement.spacedBy(16.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                modifier = Modifier.weight(1f)
-            ) {
-                items(catApps, key = { it.componentName }) { app ->
-                    var libItemBounds by remember(app.componentName) { mutableStateOf<Rect?>(null) }
-                    SpringAppIconTile(
-                        app = app,
-                        prefs = prefs,
-                        processor = processor,
-                        onLaunch = { onLaunchApp(app) },
-                        onLongPressMenu = {
-                            onOpenContextMenu(
-                                AppContextMenuTarget(
-                                    app = app,
-                                    isDockItem = prefs.dockComponents.contains(app.componentName),
-                                    anchorBounds = libItemBounds
-                                )
-                            )
-                        },
-                        modifier = Modifier.onGloballyPositioned { coords ->
-                            libItemBounds = coords.boundsInRoot()
+        AnimatedContent(
+            targetState = expandedCategory,
+            transitionSpec = {
+                (scaleIn(
+                    initialScale = 0.93f,
+                    animationSpec = spring(dampingRatio = 0.86f, stiffness = 420f)
+                ) + fadeIn(spring(stiffness = 420f))) togetherWith
+                    (scaleOut(
+                        targetScale = 0.95f,
+                        animationSpec = spring(stiffness = 460f)
+                    ) + fadeOut(spring(stiffness = 460f)))
+            },
+            label = "appLibraryCategoryTransition",
+            modifier = Modifier.weight(1f)
+        ) { currentCat ->
+            if (currentCat != null) {
+                val catApps = grouped.firstOrNull { it.first == currentCat }?.second.orEmpty()
+                Column(modifier = Modifier.fillMaxSize()) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = currentCat.title,
+                            style = MaterialTheme.typography.headlineSmall,
+                            color = FrostWhite
+                        )
+                        TextButton(onClick = { expandedCategory = null }) {
+                            Text("Back", color = IosSystemBlue)
                         }
-                    )
+                    }
+                    LazyVerticalGrid(
+                        columns = GridCells.Fixed(4),
+                        contentPadding = PaddingValues(vertical = 12.dp),
+                        verticalArrangement = Arrangement.spacedBy(16.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        items(catApps, key = { it.componentName }) { app ->
+                            var libItemBounds by remember(app.componentName) { mutableStateOf<Rect?>(null) }
+                            SpringAppIconTile(
+                                app = app,
+                                prefs = prefs,
+                                processor = processor,
+                                iconSize = prefs.iconSizeDp.dp,
+                                onLaunch = { onLaunchApp(app) },
+                                onLongPressMenu = {
+                                    onOpenContextMenu(
+                                        AppContextMenuTarget(
+                                            app = app,
+                                            isDockItem = prefs.dockComponents.contains(app.componentName),
+                                            anchorBounds = libItemBounds
+                                        )
+                                    )
+                                },
+                                modifier = Modifier.onGloballyPositioned { coords ->
+                                    libItemBounds = coords.boundsInRoot()
+                                }
+                            )
+                        }
+                    }
                 }
-            }
-        } else {
-            LazyVerticalGrid(
-                columns = GridCells.Fixed(2),
-                contentPadding = PaddingValues(bottom = 28.dp),
-                verticalArrangement = Arrangement.spacedBy(18.dp),
-                horizontalArrangement = Arrangement.spacedBy(14.dp),
-                modifier = Modifier.weight(1f)
-            ) {
-                items(grouped, key = { it.first.name }) { (category, apps) ->
-                    IosCategoryFolderCard(
-                        title = category.title,
-                        apps = apps,
-                        prefs = prefs,
-                        processor = processor,
-                        onLaunchApp = onLaunchApp,
-                        onExpandCategory = { expandedCategory = category }
-                    )
+            } else {
+                LazyVerticalGrid(
+                    columns = GridCells.Fixed(2),
+                    contentPadding = PaddingValues(bottom = 28.dp),
+                    verticalArrangement = Arrangement.spacedBy(18.dp),
+                    horizontalArrangement = Arrangement.spacedBy(14.dp),
+                    modifier = Modifier.fillMaxSize()
+                ) {
+                    items(grouped, key = { it.first.name }) { (category, apps) ->
+                        IosCategoryFolderCard(
+                            title = category.title,
+                            apps = apps,
+                            prefs = prefs,
+                            processor = processor,
+                            onLaunchApp = onLaunchApp,
+                            onExpandCategory = { expandedCategory = category }
+                        )
+                    }
                 }
             }
         }
@@ -1573,6 +2022,14 @@ private fun IosCategoryFolderCard(
     onLaunchApp: (InstalledAppInfo) -> Unit,
     onExpandCategory: () -> Unit
 ) {
+    val cardInteraction = remember { MutableInteractionSource() }
+    val cardPressed by cardInteraction.collectIsPressedAsState()
+    val cardScale by animateFloatAsState(
+        targetValue = if (cardPressed) 0.95f else 1f,
+        animationSpec = spring(dampingRatio = 0.68f, stiffness = 480f),
+        label = "categoryCardScale"
+    )
+
     Column(horizontalAlignment = Alignment.CenterHorizontally) {
         LiquidGlassSurface(
             config = prefs.glassConfig,
@@ -1581,7 +2038,15 @@ private fun IosCategoryFolderCard(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(162.dp)
-                .clickable(onClick = onExpandCategory)
+                .graphicsLayer {
+                    scaleX = cardScale
+                    scaleY = cardScale
+                }
+                .clickable(
+                    interactionSource = cardInteraction,
+                    indication = null,
+                    onClick = onExpandCategory
+                )
         ) {
             Column(
                 modifier = Modifier
@@ -1654,6 +2119,13 @@ private fun AppLibrarySlot(
 ) {
     Box(modifier = modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
         if (app != null) {
+            val slotInteraction = remember { MutableInteractionSource() }
+            val pressed by slotInteraction.collectIsPressedAsState()
+            val slotScale by animateFloatAsState(
+                targetValue = if (pressed) 0.88f else 1f,
+                animationSpec = spring(dampingRatio = 0.62f, stiffness = 520f),
+                label = "appLibrarySlotScale"
+            )
             GlassAppIcon(
                 app = app,
                 processor = processor,
@@ -1663,7 +2135,15 @@ private fun AppLibrarySlot(
                 tintColorArgb = prefs.glassConfig.tintColorArgb,
                 modifier = Modifier
                     .size(56.dp)
-                    .clickable { onLaunchApp(app) }
+                    .graphicsLayer {
+                        scaleX = slotScale
+                        scaleY = slotScale
+                    }
+                    .clickable(
+                        interactionSource = slotInteraction,
+                        indication = null,
+                        onClick = { onLaunchApp(app) }
+                    )
             )
         }
     }

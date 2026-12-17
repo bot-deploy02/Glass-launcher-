@@ -1,15 +1,7 @@
 package com.example.ui.glass
 
 import android.app.Activity
-import android.graphics.RenderEffect as PlatformRenderEffect
-import android.graphics.Shader
 import android.os.Build
-import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.animateDpAsState
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.spring
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
@@ -20,18 +12,14 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
-import androidx.compose.ui.graphics.asComposeRenderEffect
-import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.example.safety.CrashGuard
@@ -91,6 +79,14 @@ fun LiquidGlassSurface(
         )
     }
 
+    val frostScale = (0.68f + 0.34f * blurFactor).coerceIn(0.55f, 1.18f)
+    val baseFrostColor = Color(0xFF0A1326).copy(
+        alpha = (effectiveAlpha * 0.72f * frostScale).coerceIn(0.10f, 0.72f)
+    )
+    val tintFillColor = effectiveTint.copy(
+        alpha = (effectiveAlpha * 0.58f * frostScale).coerceIn(0.06f, 0.58f)
+    )
+
     Box(
         modifier = modifier
             .clip(shape)
@@ -99,52 +95,46 @@ fun LiquidGlassSurface(
         Box(
             modifier = Modifier
                 .matchParentSize()
-                .drawBehind {
-                    val frostScale = (0.68f + 0.34f * blurFactor).coerceIn(0.55f, 1.18f)
-                    // Base atmospheric frost so legibility holds over bright or dark live wallpapers
-                    drawRect(
-                        color = Color(0xFF0A1326).copy(
-                            alpha = (effectiveAlpha * 0.72f * frostScale).coerceIn(0.10f, 0.72f)
-                        )
-                    )
-                    // Synchronized liquid tinting
-                    drawRect(
-                        color = effectiveTint.copy(
-                            alpha = (effectiveAlpha * 0.58f * frostScale).coerceIn(0.06f, 0.58f)
-                        )
-                    )
-                    // Liquid refraction caustic blooms
-                    if (effectiveRefraction > 0.02f) {
-                        val rPrimary = (size.maxDimension * 0.78f).coerceAtLeast(1f)
-                        drawCircle(
-                            brush = Brush.radialGradient(
-                                colors = listOf(
-                                    Color.White.copy(alpha = 0.24f * effectiveRefraction),
-                                    effectiveTint.copy(alpha = 0.14f * effectiveRefraction),
-                                    Color.Transparent
-                                ),
-                                center = Offset(size.width * 0.18f, size.height * 0.14f),
-                                radius = rPrimary
+                .drawWithCache {
+                    val hasRefraction = effectiveRefraction > 0.02f
+                    val primaryCenter = Offset(size.width * 0.18f, size.height * 0.14f)
+                    val primaryRadius = (size.maxDimension * 0.78f).coerceAtLeast(1f)
+                    val primaryBrush = if (hasRefraction) {
+                        Brush.radialGradient(
+                            colors = listOf(
+                                Color.White.copy(alpha = 0.24f * effectiveRefraction),
+                                effectiveTint.copy(alpha = 0.14f * effectiveRefraction),
+                                Color.Transparent
                             ),
-                            center = Offset(size.width * 0.18f, size.height * 0.14f),
-                            radius = rPrimary
+                            center = primaryCenter,
+                            radius = primaryRadius
                         )
-                        val rSecondary = (size.maxDimension * 0.62f).coerceAtLeast(1f)
-                        drawCircle(
-                            brush = Brush.radialGradient(
-                                colors = listOf(
-                                    effectiveTint.copy(alpha = 0.18f * effectiveRefraction),
-                                    Color.Transparent
-                                ),
-                                center = Offset(size.width * 0.86f, size.height * 0.88f),
-                                radius = rSecondary
+                    } else null
+
+                    val secondaryCenter = Offset(size.width * 0.86f, size.height * 0.88f)
+                    val secondaryRadius = (size.maxDimension * 0.62f).coerceAtLeast(1f)
+                    val secondaryBrush = if (hasRefraction) {
+                        Brush.radialGradient(
+                            colors = listOf(
+                                effectiveTint.copy(alpha = 0.18f * effectiveRefraction),
+                                Color.Transparent
                             ),
-                            center = Offset(size.width * 0.86f, size.height * 0.88f),
-                            radius = rSecondary
+                            center = secondaryCenter,
+                            radius = secondaryRadius
                         )
+                    } else null
+
+                    onDrawBehind {
+                        drawRect(color = baseFrostColor)
+                        drawRect(color = tintFillColor)
+                        if (primaryBrush != null) {
+                            drawCircle(brush = primaryBrush, center = primaryCenter, radius = primaryRadius)
+                        }
+                        if (secondaryBrush != null) {
+                            drawCircle(brush = secondaryBrush, center = secondaryCenter, radius = secondaryRadius)
+                        }
+                        drawRect(brush = topSheenBrush)
                     }
-                    // Crisp specular top sheen
-                    drawRect(brush = topSheenBrush)
                 }
         )
 
@@ -193,55 +183,45 @@ fun LiquidGlassDivider(
 
 @Composable
 fun DemoAuroraBackdrop(modifier: Modifier = Modifier) {
-    Canvas(modifier = modifier.fillMaxSize()) {
-        drawRect(
-            brush = Brush.verticalGradient(
-                colors = listOf(
-                    Color(0xFF040916),
-                    Color(0xFF0A1736),
-                    Color(0xFF0D2347),
-                    Color(0xFF071022)
+    Box(
+        modifier = modifier
+            .fillMaxSize()
+            .drawWithCache {
+                val bgBrush = Brush.verticalGradient(
+                    colors = listOf(
+                        Color(0xFF040916),
+                        Color(0xFF0A1736),
+                        Color(0xFF0D2347),
+                        Color(0xFF071022)
+                    )
                 )
-            )
-        )
-        drawCircle(
-            brush = Brush.radialGradient(
-                colors = listOf(
-                    Color(0xAA29B6F6),
-                    Color(0x441A66CC),
-                    Color.Transparent
-                ),
-                center = Offset(size.width * 0.22f, size.height * 0.20f),
-                radius = size.maxDimension * 0.55f
-            ),
-            center = Offset(size.width * 0.22f, size.height * 0.20f),
-            radius = size.maxDimension * 0.55f
-        )
-        drawCircle(
-            brush = Brush.radialGradient(
-                colors = listOf(
-                    Color(0x993FE0C5),
-                    Color(0x331687A7),
-                    Color.Transparent
-                ),
-                center = Offset(size.width * 0.85f, size.height * 0.45f),
-                radius = size.maxDimension * 0.50f
-            ),
-            center = Offset(size.width * 0.85f, size.height * 0.45f),
-            radius = size.maxDimension * 0.50f
-        )
-        drawCircle(
-            brush = Brush.radialGradient(
-                colors = listOf(
-                    Color(0x886E6BF7),
-                    Color(0x223E309E),
-                    Color.Transparent
-                ),
-                center = Offset(size.width * 0.35f, size.height * 0.82f),
-                radius = size.maxDimension * 0.52f
-            ),
-            center = Offset(size.width * 0.35f, size.height * 0.82f),
-            radius = size.maxDimension * 0.52f
-        )
-    }
+                val c1 = Offset(size.width * 0.22f, size.height * 0.20f)
+                val r1 = (size.maxDimension * 0.55f).coerceAtLeast(1f)
+                val b1 = Brush.radialGradient(
+                    colors = listOf(Color(0xAA29B6F6), Color(0x441A66CC), Color.Transparent),
+                    center = c1,
+                    radius = r1
+                )
+                val c2 = Offset(size.width * 0.85f, size.height * 0.45f)
+                val r2 = (size.maxDimension * 0.50f).coerceAtLeast(1f)
+                val b2 = Brush.radialGradient(
+                    colors = listOf(Color(0x993FE0C5), Color(0x331687A7), Color.Transparent),
+                    center = c2,
+                    radius = r2
+                )
+                val c3 = Offset(size.width * 0.35f, size.height * 0.82f)
+                val r3 = (size.maxDimension * 0.52f).coerceAtLeast(1f)
+                val b3 = Brush.radialGradient(
+                    colors = listOf(Color(0x886E6BF7), Color(0x223E309E), Color.Transparent),
+                    center = c3,
+                    radius = r3
+                )
+                onDrawBehind {
+                    drawRect(brush = bgBrush)
+                    drawCircle(brush = b1, center = c1, radius = r1)
+                    drawCircle(brush = b2, center = c2, radius = r2)
+                    drawCircle(brush = b3, center = c3, radius = r3)
+                }
+            }
+    )
 }

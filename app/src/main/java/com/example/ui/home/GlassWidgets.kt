@@ -1,25 +1,27 @@
 package com.example.ui.home
 
 import android.app.ActivityManager
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.content.pm.PackageManager
 import android.graphics.Bitmap
+import android.hardware.camera2.CameraManager
+import android.media.AudioManager
 import android.net.Uri
 import android.os.BatteryManager
+import android.os.Build
 import android.os.Environment
 import android.os.StatFs
+import android.provider.MediaStore
+import android.provider.Settings
+import android.view.KeyEvent
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
@@ -46,18 +48,35 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.BatteryChargingFull
 import androidx.compose.material.icons.rounded.BatteryStd
+import androidx.compose.material.icons.rounded.CameraAlt
 import androidx.compose.material.icons.rounded.Cloud
 import androidx.compose.material.icons.rounded.EditNote
+import androidx.compose.material.icons.rounded.FlashlightOff
+import androidx.compose.material.icons.rounded.FlashlightOn
 import androidx.compose.material.icons.rounded.Grain
+import androidx.compose.material.icons.rounded.LocationOn
 import androidx.compose.material.icons.rounded.Memory
+import androidx.compose.material.icons.rounded.MusicNote
+import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PhotoLibrary
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Public
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Remove
+import androidx.compose.material.icons.rounded.RestartAlt
+import androidx.compose.material.icons.rounded.SkipNext
+import androidx.compose.material.icons.rounded.SkipPrevious
 import androidx.compose.material.icons.rounded.Storage
 import androidx.compose.material.icons.rounded.Thunderstorm
+import androidx.compose.material.icons.rounded.Timer
+import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material.icons.rounded.WaterDrop
 import androidx.compose.material.icons.rounded.WbSunny
+import androidx.compose.material.icons.rounded.Wifi
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
@@ -66,7 +85,9 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -132,43 +153,42 @@ import kotlin.math.sin
 @Composable
 fun HomeGlassWidgetCard(
     widget: HomeGridItemSpec.Widget,
-    glassConfig: GlassConfig,
-    gridColumns: Int,
+    prefs: LauncherPrefsState,
+    weatherState: WeatherLoadState,
+    suggestedApps: List<InstalledAppInfo>,
+    processor: GlassifyProcessor,
     jiggleMode: Boolean,
     isBeingDragged: Boolean = false,
     iconRepository: IconPackRepository,
+    onLaunchApp: (InstalledAppInfo) -> Unit,
     onUpdateWidget: (String, (HomeGridItemSpec.Widget) -> HomeGridItemSpec.Widget) -> Unit,
     onImportPhoto: (String, Uri) -> Unit,
+    onSetWeatherCity: (String) -> Unit,
+    onRefreshWeather: () -> Unit,
+    onOpenControlCenter: () -> Unit,
     onCycleGlassPreset: () -> Unit,
     onRemoveWidget: () -> Unit,
     onDragStartRoot: ((Offset) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
+    val glassConfig = prefs.glassConfig
+    val gridColumns = prefs.gridColumns
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
     val bounceScale by animateFloatAsState(
-        targetValue = if (pressed) 0.95f else 1f,
-        animationSpec = spring(dampingRatio = 0.52f, stiffness = 420f),
+        targetValue = if (pressed) 0.96f else 1f,
+        animationSpec = spring(dampingRatio = 0.65f, stiffness = 480f),
         label = "widgetBounce"
     )
 
-    val jiggleAngle = if (jiggleMode) {
-        val infinite = rememberInfiniteTransition(label = "widgetJiggle")
-        val phase = remember(widget.id) { if (abs(widget.id.hashCode()) % 2 == 0) 1f else -1f }
-        val angle by infinite.animateFloat(
-            initialValue = -0.9f * phase,
-            targetValue = 0.9f * phase,
-            animationSpec = infiniteRepeatable(
-                animation = tween(durationMillis = 150, easing = LinearEasing),
-                repeatMode = RepeatMode.Reverse
-            ),
-            label = "widgetJiggleRot"
-        )
-        angle
-    } else 0f
+    val sharedJiggle = LocalJigglePhase.current
+    val jiggleDir = remember(widget.id) { if (abs(widget.id.hashCode()) % 2 == 0) 1f else -1f }
+    val jiggleAngle = if (jiggleMode) sharedJiggle * 0.55f * jiggleDir else 0f
 
     var showOptionsDialog by remember { mutableStateOf(false) }
     var showEditNoteDialog by remember { mutableStateOf(false) }
+    var showWeatherCityDialog by remember { mutableStateOf(false) }
+    var showHabitConfigDialog by remember { mutableStateOf(false) }
 
     val photoPicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia()
@@ -202,7 +222,9 @@ fun HomeGlassWidgetCard(
             showOptionsDialog = true
         } else {
             when (widget.widgetType) {
+                GlassWidgetType.WEATHER -> showWeatherCityDialog = true
                 GlassWidgetType.GLASS_NOTE -> showEditNoteDialog = true
+                GlassWidgetType.HABIT_COUNTER -> showHabitConfigDialog = true
                 GlassWidgetType.PHOTO_FRAME -> photoPicker.launch(
                     PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
                 )
@@ -307,15 +329,50 @@ fun HomeGlassWidgetCard(
                 )
         ) {
             when (widget.widgetType) {
-                GlassWidgetType.WEATHER -> WeatherWidgetBody(WeatherLoadState.Unavailable("Weather", "Open Today View for live forecast"))
-                GlassWidgetType.CLOCK -> ClockWidgetBody(widgetConfig)
+                GlassWidgetType.WEATHER -> WeatherWidgetBody(
+                    weatherState = weatherState,
+                    onEditCityOrRetry = {
+                        if (jiggleMode) showOptionsDialog = true else showWeatherCityDialog = true
+                    }
+                )
+                GlassWidgetType.CLOCK -> {
+                    if (widget.customTintArgb == null && widget.glassifyEnabled) {
+                        IosDialClockWidgetBody()
+                    } else {
+                        ClockWidgetBody(widgetConfig)
+                    }
+                }
                 GlassWidgetType.BATTERY -> BatteryWidgetBody()
-                GlassWidgetType.SUGGESTIONS_GRID -> CalendarWidgetBody()
+                GlassWidgetType.SUGGESTIONS_GRID -> Suggestions2x4WidgetBody(
+                    apps = suggestedApps,
+                    prefs = prefs,
+                    processor = processor,
+                    onLaunchApp = { app ->
+                        if (jiggleMode) showOptionsDialog = true else onLaunchApp(app)
+                    }
+                )
                 GlassWidgetType.CALENDAR -> CalendarWidgetBody()
                 GlassWidgetType.STORAGE_MEMORY -> TelemetryWidgetBody()
                 GlassWidgetType.GLASS_NOTE -> NoteWidgetBody(widget.noteText)
                 GlassWidgetType.PHOTO_FRAME -> PhotoWidgetBody(widget.photoFileName, iconRepository)
                 GlassWidgetType.STYLE_SWITCHER -> StyleSwitcherWidgetBody(glassConfig)
+                GlassWidgetType.FOCUS_TIMER -> FocusTimerWidgetBody()
+                GlassWidgetType.WORLD_CLOCK -> WorldClockWidgetBody()
+                GlassWidgetType.QUICK_TOOLS -> QuickToolsWidgetBody(onOpenControlCenter = onOpenControlCenter)
+                GlassWidgetType.MEDIA_PLAYER -> MediaPlayerWidgetBody()
+                GlassWidgetType.HABIT_COUNTER -> HabitCounterWidgetBody(
+                    widget = widget,
+                    onIncrement = {
+                        onUpdateWidget(widget.id) { cur ->
+                            cur.copy(counterValue = (cur.counterValue + 1).coerceAtMost(99))
+                        }
+                    },
+                    onDecrement = {
+                        onUpdateWidget(widget.id) { cur ->
+                            cur.copy(counterValue = (cur.counterValue - 1).coerceAtLeast(0))
+                        }
+                    }
+                )
             }
         }
 
@@ -366,6 +423,104 @@ fun HomeGlassWidgetCard(
             dismissButton = {
                 TextButton(onClick = { showEditNoteDialog = false }) {
                     Text("Cancel")
+                }
+            }
+        )
+    }
+
+    if (showWeatherCityDialog) {
+        var cityDraft by remember(prefs.weatherCity) { mutableStateOf(prefs.weatherCity) }
+        AlertDialog(
+            onDismissRequest = { showWeatherCityDialog = false },
+            title = { Text("Weather Location") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = cityDraft,
+                        onValueChange = { cityDraft = it.take(40) },
+                        label = { Text("City name") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Text(
+                        text = "Powered by live Open-Meteo forecasts.",
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                }
+            },
+            confirmButton = {
+                Button(onClick = {
+                    onSetWeatherCity(cityDraft)
+                    showWeatherCityDialog = false
+                }) {
+                    Text("Update")
+                }
+            },
+            dismissButton = {
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    TextButton(onClick = {
+                        onRefreshWeather()
+                        showWeatherCityDialog = false
+                    }) {
+                        Text("Refresh")
+                    }
+                    TextButton(onClick = { showWeatherCityDialog = false }) {
+                        Text("Cancel")
+                    }
+                }
+            }
+        )
+    }
+
+    if (showHabitConfigDialog) {
+        var titleDraft by remember(widget.counterTitle) { mutableStateOf(widget.counterTitle) }
+        var goalDraft by remember(widget.counterGoal) { mutableStateOf(widget.counterGoal.toString()) }
+        AlertDialog(
+            onDismissRequest = { showHabitConfigDialog = false },
+            title = { Text("Daily Counter Settings") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    OutlinedTextField(
+                        value = titleDraft,
+                        onValueChange = { titleDraft = it.take(18) },
+                        label = { Text("Habit Label") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    OutlinedTextField(
+                        value = goalDraft,
+                        onValueChange = { next -> goalDraft = next.filter { it.isDigit() }.take(2) },
+                        label = { Text("Daily Target (1–99)") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            },
+            confirmButton = {
+                Button(onClick = {
+                    val goal = goalDraft.toIntOrNull()?.coerceIn(1, 99) ?: 8
+                    onUpdateWidget(widget.id) {
+                        it.copy(
+                            counterTitle = titleDraft.trim().ifBlank { "Hydration" },
+                            counterGoal = goal
+                        )
+                    }
+                    showHabitConfigDialog = false
+                }) {
+                    Text("Save")
+                }
+            },
+            dismissButton = {
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    TextButton(onClick = {
+                        onUpdateWidget(widget.id) { it.copy(counterValue = 0) }
+                        showHabitConfigDialog = false
+                    }) {
+                        Text("Reset Count")
+                    }
+                    TextButton(onClick = { showHabitConfigDialog = false }) {
+                        Text("Cancel")
+                    }
                 }
             }
         )
@@ -663,9 +818,12 @@ private fun IosDialClockReadout(tzCity: String) {
 @Composable
 fun CalendarWidgetBody() {
     val now = remember { Date() }
-    val weekday = remember(now) { SimpleDateFormat("EEEE", Locale.getDefault()).format(now).uppercase() }
-    val dayNum = remember(now) { SimpleDateFormat("d", Locale.getDefault()).format(now) }
-    val monthYear = remember(now) { SimpleDateFormat("MMMM yyyy", Locale.getDefault()).format(now) }
+    val weekdayFmt = remember { SimpleDateFormat("EEEE", Locale.getDefault()) }
+    val dayFmt = remember { SimpleDateFormat("d", Locale.getDefault()) }
+    val monthFmt = remember { SimpleDateFormat("MMMM yyyy", Locale.getDefault()) }
+    val weekday = remember(now) { weekdayFmt.format(now).uppercase() }
+    val dayNum = remember(now) { dayFmt.format(now) }
+    val monthYear = remember(now) { monthFmt.format(now) }
 
     Column(
         modifier = Modifier
@@ -751,9 +909,13 @@ fun ClockWidgetBody(config: GlassConfig) {
             delay(15_000L)
         }
     }
-    val timeText = remember(nowMs) { SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(nowMs)) }
-    val dayText = remember(nowMs) { SimpleDateFormat("EEEE", Locale.getDefault()).format(Date(nowMs)) }
-    val dateText = remember(nowMs) { SimpleDateFormat("MMM d", Locale.getDefault()).format(Date(nowMs)) }
+    val hmFmt = remember { SimpleDateFormat("HH:mm", Locale.getDefault()) }
+    val dayFmt = remember { SimpleDateFormat("EEEE", Locale.getDefault()) }
+    val dateFmt = remember { SimpleDateFormat("MMM d", Locale.getDefault()) }
+    val dateObj = remember(nowMs / 15_000L) { Date(nowMs) }
+    val timeText = remember(dateObj) { hmFmt.format(dateObj) }
+    val dayText = remember(dateObj) { dayFmt.format(dateObj) }
+    val dateText = remember(dateObj) { dateFmt.format(dateObj) }
 
     Column(
         modifier = Modifier
@@ -799,17 +961,34 @@ fun BatteryWidgetBody() {
     var batteryPct by remember { mutableIntStateOf(100) }
     var charging by remember { mutableStateOf(false) }
 
-    LaunchedEffect(Unit) {
-        while (true) {
-            CrashGuard.safeCall("battery_widget", Unit) {
-                val intent = context.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
-                val level = intent?.getIntExtra(BatteryManager.EXTRA_LEVEL, -1) ?: -1
-                val scale = intent?.getIntExtra(BatteryManager.EXTRA_SCALE, 100) ?: 100
-                val status = intent?.getIntExtra(BatteryManager.EXTRA_STATUS, -1) ?: -1
-                batteryPct = if (level >= 0 && scale > 0) ((level * 100f) / scale).toInt().coerceIn(0, 100) else 100
-                charging = status == BatteryManager.BATTERY_STATUS_CHARGING || status == BatteryManager.BATTERY_STATUS_FULL
+    DisposableEffect(context) {
+        val updateBattery: (Intent?) -> Unit = { intent ->
+            val level = intent?.getIntExtra(BatteryManager.EXTRA_LEVEL, -1) ?: -1
+            val scale = intent?.getIntExtra(BatteryManager.EXTRA_SCALE, 100) ?: 100
+            val status = intent?.getIntExtra(BatteryManager.EXTRA_STATUS, -1) ?: -1
+            batteryPct = if (level >= 0 && scale > 0) ((level * 100f) / scale).toInt().coerceIn(0, 100) else 100
+            charging = status == BatteryManager.BATTERY_STATUS_CHARGING || status == BatteryManager.BATTERY_STATUS_FULL
+        }
+
+        val initial = CrashGuard.safeCall("battery_widget_init", null as Intent?) {
+            context.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+        }
+        updateBattery(initial)
+
+        val receiver = object : BroadcastReceiver() {
+            override fun onReceive(ctx: Context?, intent: Intent?) {
+                if (intent?.action == Intent.ACTION_BATTERY_CHANGED) {
+                    updateBattery(intent)
+                }
             }
-            delay(20_000L)
+        }
+        CrashGuard.safeCall("battery_widget_reg", Unit) {
+            context.registerReceiver(receiver, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+        }
+        onDispose {
+            CrashGuard.safeCall("battery_widget_unreg", Unit) {
+                context.unregisterReceiver(receiver)
+            }
         }
     }
 
@@ -1055,6 +1234,554 @@ fun StyleSwitcherWidgetBody(glassConfig: GlassConfig) {
                 style = MaterialTheme.typography.labelSmall,
                 color = FrostWhite.copy(alpha = 0.72f)
             )
+        }
+    }
+}
+
+@Composable
+fun FocusTimerWidgetBody() {
+    var presetMinutes by remember { mutableIntStateOf(25) }
+    var remainingSec by remember { mutableIntStateOf(25 * 60) }
+    var running by remember { mutableStateOf(false) }
+
+    LaunchedEffect(running) {
+        while (running && remainingSec > 0) {
+            delay(1_000L)
+            remainingSec = (remainingSec - 1).coerceAtLeast(0)
+            if (remainingSec == 0) {
+                running = false
+            }
+        }
+    }
+
+    val mins = remainingSec / 60
+    val secs = remainingSec % 60
+    val timeLabel = remember(mins, secs) { String.format(Locale.US, "%02d:%02d", mins, secs) }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(14.dp),
+        verticalArrangement = Arrangement.SpaceBetween
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                Icon(Icons.Rounded.Timer, contentDescription = null, tint = Color(0xFFFF9F0A), modifier = Modifier.size(16.dp))
+                Text("FOCUS", style = MaterialTheme.typography.labelSmall, color = Color(0xFFFF9F0A))
+            }
+            Text(
+                text = "${presetMinutes}m",
+                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                color = FrostWhite.copy(alpha = 0.8f),
+                modifier = Modifier
+                    .clip(CircleShape)
+                    .background(Color.White.copy(alpha = 0.14f))
+                    .clickable {
+                        presetMinutes = when (presetMinutes) {
+                            5 -> 15
+                            15 -> 25
+                            else -> 5
+                        }
+                        running = false
+                        remainingSec = presetMinutes * 60
+                    }
+                    .padding(horizontal = 8.dp, vertical = 2.dp)
+            )
+        }
+
+        Text(
+            text = timeLabel,
+            style = MaterialTheme.typography.headlineMedium.copy(
+                fontWeight = FontWeight.SemiBold,
+                fontSize = 30.sp
+            ),
+            color = FrostWhite
+        )
+
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .height(30.dp)
+                    .clip(CircleShape)
+                    .background(if (running) Color(0xFFFF9F0A) else IosSystemGreen)
+                    .clickable {
+                        if (remainingSec == 0) remainingSec = presetMinutes * 60
+                        running = !running
+                    },
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = if (running) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                    contentDescription = if (running) "Pause Timer" else "Start Timer",
+                    tint = Color.Black,
+                    modifier = Modifier.size(18.dp)
+                )
+            }
+            Box(
+                modifier = Modifier
+                    .size(30.dp)
+                    .clip(CircleShape)
+                    .background(Color.White.copy(alpha = 0.16f))
+                    .clickable {
+                        running = false
+                        remainingSec = presetMinutes * 60
+                    },
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.RestartAlt,
+                    contentDescription = "Reset Timer",
+                    tint = FrostWhite,
+                    modifier = Modifier.size(16.dp)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+fun WorldClockWidgetBody() {
+    var nowMs by remember { mutableStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(Unit) {
+        while (true) {
+            nowMs = System.currentTimeMillis()
+            delay(30_000L)
+        }
+    }
+
+    val cities = remember {
+        listOf(
+            "Local" to TimeZone.getDefault().id,
+            "London" to "Europe/London",
+            "New York" to "America/New_York",
+            "Tokyo" to "Asia/Tokyo"
+        )
+    }
+
+    val nowDate = remember(nowMs / 30_000L) { Date(nowMs) }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(horizontal = 16.dp, vertical = 14.dp),
+        verticalArrangement = Arrangement.SpaceBetween
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Icon(Icons.Rounded.Public, contentDescription = null, tint = IceCyan, modifier = Modifier.size(16.dp))
+            Text("WORLD CLOCK", style = MaterialTheme.typography.labelSmall, color = IceCyan)
+        }
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            cities.forEach { (label, tzId) ->
+                val formatted = remember(nowDate, tzId) {
+                    val fmt = SimpleDateFormat("HH:mm", Locale.getDefault())
+                    fmt.timeZone = TimeZone.getTimeZone(tzId)
+                    fmt.format(nowDate)
+                }
+                Column(horizontalAlignment = Alignment.Start) {
+                    Text(
+                        text = label,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = FrostWhite.copy(alpha = 0.72f),
+                        maxLines = 1
+                    )
+                    Spacer(modifier = Modifier.height(2.dp))
+                    Text(
+                        text = formatted,
+                        style = MaterialTheme.typography.titleLarge.copy(
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 20.sp
+                        ),
+                        color = FrostWhite
+                    )
+                }
+            }
+        }
+        LiquidGlassDivider(alpha = 0.14f)
+        Text(
+            text = "Synchronized across 4 time zones",
+            style = MaterialTheme.typography.labelSmall,
+            color = FrostWhite.copy(alpha = 0.65f)
+        )
+    }
+}
+
+@Composable
+fun QuickToolsWidgetBody(
+    onOpenControlCenter: () -> Unit
+) {
+    val context = LocalContext.current
+    var torchOn by remember { mutableStateOf(false) }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(16.dp),
+        verticalArrangement = Arrangement.SpaceBetween
+    ) {
+        Text(
+            text = "QUICK ACTIONS",
+            style = MaterialTheme.typography.labelSmall,
+            color = FrostWhite.copy(alpha = 0.78f)
+        )
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            QuickToolCircle(
+                icon = if (torchOn) Icons.Rounded.FlashlightOn else Icons.Rounded.FlashlightOff,
+                label = "Torch",
+                active = torchOn,
+                activeColor = Color(0xFFFFD60A),
+                onClick = {
+                    val next = !torchOn
+                    val toggled = CrashGuard.safeCall("widget_torch", false) {
+                        if (!context.packageManager.hasSystemFeature(PackageManager.FEATURE_CAMERA_FLASH)) {
+                            false
+                        } else {
+                            val cm = context.getSystemService(Context.CAMERA_SERVICE) as? CameraManager
+                            val camId = cm?.cameraIdList?.firstOrNull()
+                            if (cm != null && camId != null) {
+                                cm.setTorchMode(camId, next)
+                                true
+                            } else false
+                        }
+                    }
+                    if (toggled) torchOn = next
+                }
+            )
+            QuickToolCircle(
+                icon = Icons.Rounded.Wifi,
+                label = "Wi-Fi",
+                active = false,
+                activeColor = IosSystemBlue,
+                onClick = {
+                    CrashGuard.safeCall("widget_wifi", Unit) {
+                        val intent = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                            Intent(Settings.Panel.ACTION_INTERNET_CONNECTIVITY)
+                        } else {
+                            Intent(Settings.ACTION_WIFI_SETTINGS)
+                        }
+                        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        context.startActivity(intent)
+                    }
+                }
+            )
+            QuickToolCircle(
+                icon = Icons.Rounded.CameraAlt,
+                label = "Camera",
+                active = false,
+                activeColor = FrostWhite,
+                onClick = {
+                    CrashGuard.safeCall("widget_camera", Unit) {
+                        val intent = Intent(MediaStore.INTENT_ACTION_STILL_IMAGE_CAMERA).apply {
+                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        }
+                        context.startActivity(intent)
+                    }
+                }
+            )
+            QuickToolCircle(
+                icon = Icons.Rounded.Tune,
+                label = "Controls",
+                active = true,
+                activeColor = IosSystemBlue,
+                onClick = onOpenControlCenter
+            )
+        }
+    }
+}
+
+@Composable
+private fun QuickToolCircle(
+    icon: ImageVector,
+    label: String,
+    active: Boolean,
+    activeColor: Color,
+    onClick: () -> Unit
+) {
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(5.dp),
+        modifier = Modifier
+            .clip(RoundedCornerShape(14.dp))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 6.dp, vertical = 4.dp)
+    ) {
+        Box(
+            modifier = Modifier
+                .size(46.dp)
+                .clip(CircleShape)
+                .background(if (active) activeColor else Color.White.copy(alpha = 0.16f)),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = label,
+                tint = if (active && activeColor == Color(0xFFFFD60A)) Color.Black else FrostWhite,
+                modifier = Modifier.size(22.dp)
+            )
+        }
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall,
+            color = FrostWhite.copy(alpha = 0.86f),
+            maxLines = 1
+        )
+    }
+}
+
+@Composable
+fun MediaPlayerWidgetBody() {
+    val context = LocalContext.current
+    val audioManager = remember(context) {
+        context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+    }
+    var isPlaying by remember { mutableStateOf(audioManager?.isMusicActive == true) }
+
+    val sendKey: (Int) -> Unit = { keyCode ->
+        CrashGuard.safeCall("widget_media_key", Unit) {
+            audioManager?.dispatchMediaKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, keyCode))
+            audioManager?.dispatchMediaKeyEvent(KeyEvent(KeyEvent.ACTION_UP, keyCode))
+            if (keyCode == KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE) {
+                isPlaying = !isPlaying
+            }
+        }
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(16.dp),
+        verticalArrangement = Arrangement.SpaceBetween
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(34.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(IosSystemBlue.copy(alpha = 0.28f)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.MusicNote,
+                        contentDescription = null,
+                        tint = FrostWhite,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+                Column {
+                    Text(
+                        text = if (isPlaying) "Audio Playing" else "Now Playing",
+                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                        color = FrostWhite
+                    )
+                    Text(
+                        text = if (isPlaying) "System media active" else "Tap Play or open Music app",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = FrostWhite.copy(alpha = 0.70f)
+                    )
+                }
+            }
+
+            Box(
+                modifier = Modifier
+                    .clip(CircleShape)
+                    .background(Color.White.copy(alpha = 0.14f))
+                    .clickable {
+                        CrashGuard.safeCall("open_music_app", Unit) {
+                            val intent = Intent(Intent.ACTION_MAIN).apply {
+                                addCategory(Intent.CATEGORY_APP_MUSIC)
+                                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                            }
+                            context.startActivity(intent)
+                        }
+                    }
+                    .padding(horizontal = 10.dp, vertical = 5.dp)
+            ) {
+                Text(
+                    text = "Music",
+                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                    color = FrostWhite
+                )
+            }
+        }
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceEvenly,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box(
+                modifier = Modifier
+                    .minimumInteractiveComponentSize()
+                    .size(44.dp)
+                    .clip(CircleShape)
+                    .background(Color.White.copy(alpha = 0.12f))
+                    .clickable { sendKey(KeyEvent.KEYCODE_MEDIA_PREVIOUS) },
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(Icons.Rounded.SkipPrevious, contentDescription = "Previous", tint = FrostWhite, modifier = Modifier.size(24.dp))
+            }
+
+            Box(
+                modifier = Modifier
+                    .minimumInteractiveComponentSize()
+                    .size(50.dp)
+                    .clip(CircleShape)
+                    .background(if (isPlaying) IosSystemGreen else IosSystemBlue)
+                    .clickable { sendKey(KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE) },
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                    contentDescription = if (isPlaying) "Pause" else "Play",
+                    tint = FrostWhite,
+                    modifier = Modifier.size(26.dp)
+                )
+            }
+
+            Box(
+                modifier = Modifier
+                    .minimumInteractiveComponentSize()
+                    .size(44.dp)
+                    .clip(CircleShape)
+                    .background(Color.White.copy(alpha = 0.12f))
+                    .clickable { sendKey(KeyEvent.KEYCODE_MEDIA_NEXT) },
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(Icons.Rounded.SkipNext, contentDescription = "Next", tint = FrostWhite, modifier = Modifier.size(24.dp))
+            }
+        }
+    }
+}
+
+@Composable
+fun HabitCounterWidgetBody(
+    widget: HomeGridItemSpec.Widget,
+    onIncrement: () -> Unit,
+    onDecrement: () -> Unit
+) {
+    val goal = widget.counterGoal.coerceIn(1, 99)
+    val value = widget.counterValue.coerceAtLeast(0)
+    val progress by animateFloatAsState(
+        targetValue = (value.toFloat() / goal.toFloat()).coerceIn(0f, 1f),
+        animationSpec = spring(dampingRatio = 0.80f, stiffness = 420f),
+        label = "habitRingProgress"
+    )
+    val completed = value >= goal
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(14.dp),
+        verticalArrangement = Arrangement.SpaceBetween
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                modifier = Modifier.weight(1f)
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.WaterDrop,
+                    contentDescription = null,
+                    tint = if (completed) IosSystemGreen else IceCyan,
+                    modifier = Modifier.size(15.dp)
+                )
+                Text(
+                    text = widget.counterTitle.uppercase(),
+                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                    color = if (completed) IosSystemGreen else IceCyan,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            Text(
+                text = "$value/$goal",
+                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                color = FrostWhite.copy(alpha = 0.85f)
+            )
+        }
+
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .weight(1f),
+            contentAlignment = Alignment.Center
+        ) {
+            Box(modifier = Modifier.size(56.dp), contentAlignment = Alignment.Center) {
+                Canvas(modifier = Modifier.fillMaxSize()) {
+                    val stroke = Stroke(width = 5.5.dp.toPx(), cap = StrokeCap.Round)
+                    drawArc(
+                        color = Color.White.copy(alpha = 0.16f),
+                        startAngle = 0f,
+                        sweepAngle = 360f,
+                        useCenter = false,
+                        style = stroke
+                    )
+                    drawArc(
+                        color = if (completed) IosSystemGreen else IceCyan,
+                        startAngle = -90f,
+                        sweepAngle = progress * 360f,
+                        useCenter = false,
+                        style = stroke
+                    )
+                }
+                Text(
+                    text = "$value",
+                    style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+                    color = FrostWhite
+                )
+            }
+        }
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .height(28.dp)
+                    .clip(CircleShape)
+                    .background(Color.White.copy(alpha = 0.14f))
+                    .clickable(onClick = onDecrement),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(Icons.Rounded.Remove, contentDescription = "Decrease ${widget.counterTitle}", tint = FrostWhite, modifier = Modifier.size(16.dp))
+            }
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .height(28.dp)
+                    .clip(CircleShape)
+                    .background(if (completed) IosSystemGreen else IosSystemBlue)
+                    .clickable(onClick = onIncrement),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(Icons.Rounded.Add, contentDescription = "Increase ${widget.counterTitle}", tint = FrostWhite, modifier = Modifier.size(16.dp))
+            }
         }
     }
 }

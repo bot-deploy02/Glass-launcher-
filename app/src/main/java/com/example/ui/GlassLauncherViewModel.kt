@@ -9,6 +9,7 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
+import androidx.compose.runtime.Immutable
 import androidx.compose.ui.geometry.Rect
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
@@ -30,14 +31,17 @@ import com.example.wallpaper.VideoWallpaperManager
 import com.example.weather.OpenMeteoWeatherClient
 import com.example.weather.WeatherLoadState
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.yield
 import java.util.UUID
 
+@Immutable
 data class AppContextMenuTarget(
     val app: InstalledAppInfo,
     val pageIndex: Int? = null,
@@ -46,6 +50,7 @@ data class AppContextMenuTarget(
     val anchorBounds: Rect? = null
 )
 
+@Immutable
 data class LauncherUiState(
     val installedApps: List<InstalledAppInfo> = emptyList(),
     val appsByComponent: Map<String, InstalledAppInfo> = emptyMap(),
@@ -94,6 +99,11 @@ class GlassLauncherViewModel(application: Application) : AndroidViewModel(applic
     private val _uiState = MutableStateFlow(LauncherUiState())
     val uiState: StateFlow<LauncherUiState> = _uiState.asStateFlow()
 
+    @Volatile
+    private var pendingGlassConfig: GlassConfig? = null
+    private var glassConfigSaveJob: Job? = null
+    private var iconPrewarmJob: Job? = null
+
     init {
         val startupSafety = CrashGuard.onStartupAttempt(appContext)
         _uiState.update { it.copy(safetyStatus = startupSafety) }
@@ -107,16 +117,19 @@ class GlassLauncherViewModel(application: Application) : AndroidViewModel(applic
         viewModelScope.launch {
             var lastCity: String? = null
             prefsRepo.prefsFlow.collect { prefs ->
+                val effectivePrefs = pendingGlassConfig?.let { pending ->
+                    prefs.copy(glassConfig = pending)
+                } ?: prefs
                 _uiState.update { state ->
                     state.copy(
-                        prefs = prefs,
-                        controlCenterOpen = if (!prefs.controlCenterEnabled) false else state.controlCenterOpen,
-                        lockScreenOpen = if (!prefs.lockScreenEnabled) false else state.lockScreenOpen
+                        prefs = effectivePrefs,
+                        controlCenterOpen = if (!effectivePrefs.controlCenterEnabled) false else state.controlCenterOpen,
+                        lockScreenOpen = if (!effectivePrefs.lockScreenEnabled) false else state.lockScreenOpen
                     )
                 }
-                if (prefs.weatherCity != lastCity) {
-                    lastCity = prefs.weatherCity
-                    refreshWeather(prefs.weatherCity)
+                if (effectivePrefs.weatherCity != lastCity) {
+                    lastCity = effectivePrefs.weatherCity
+                    refreshWeather(effectivePrefs.weatherCity)
                 }
             }
         }
@@ -260,6 +273,24 @@ class GlassLauncherViewModel(application: Application) : AndroidViewModel(applic
             } else {
                 ensureSettingsIconOnHome(currentPrefs)
             }
+
+            // Pre-warm LRU icon cache off the UI thread so swipes, Spotlight & App Library render at 0ms
+            iconPrewarmJob?.cancel()
+            iconPrewarmJob = viewModelScope.launch(Dispatchers.Default) {
+                val p = _uiState.value.prefs
+                allApps.forEachIndexed { idx, app ->
+                    glassifyProcessor.resolveAppIcon(
+                        app = app,
+                        selectedPackPackage = p.selectedIconPackPackage,
+                        perAppIconOverride = p.perAppIconOverrides[app.componentName],
+                        glassifyEnabled = p.perAppGlassifyOverrides[app.componentName] ?: p.globalGlassifyEnabled,
+                        tintColorArgb = p.glassConfig.tintColorArgb
+                    )
+                    if (idx % 12 == 11) {
+                        yield()
+                    }
+                }
+            }
         }
     }
 
@@ -345,14 +376,33 @@ class GlassLauncherViewModel(application: Application) : AndroidViewModel(applic
     }
 
     fun updateGlassConfig(config: GlassConfig) {
-        viewModelScope.launch {
+        pendingGlassConfig = config
+        _uiState.update { state ->
+            state.copy(prefs = state.prefs.copy(glassConfig = config))
+        }
+        glassConfigSaveJob?.cancel()
+        glassConfigSaveJob = viewModelScope.launch {
+            delay(200L)
             prefsRepo.updateGlassConfig(config)
+            if (pendingGlassConfig == config) {
+                pendingGlassConfig = null
+            }
         }
     }
 
     fun applyGlassPreset(preset: GlassPreset) {
         val updated = _uiState.value.prefs.glassConfig.withPreset(preset)
-        updateGlassConfig(updated)
+        pendingGlassConfig = updated
+        glassConfigSaveJob?.cancel()
+        _uiState.update { state ->
+            state.copy(prefs = state.prefs.copy(glassConfig = updated))
+        }
+        viewModelScope.launch {
+            prefsRepo.updateGlassConfig(updated)
+            if (pendingGlassConfig == updated) {
+                pendingGlassConfig = null
+            }
+        }
     }
 
     fun selectIconPack(packageName: String?) {
@@ -437,8 +487,25 @@ class GlassLauncherViewModel(application: Application) : AndroidViewModel(applic
     }
 
     fun setGridColumns(columns: Int) {
+        val clamped = columns.coerceIn(4, 5)
+        _uiState.update { it.copy(prefs = it.prefs.copy(gridColumns = clamped)) }
         viewModelScope.launch {
-            prefsRepo.setGridColumns(columns)
+            prefsRepo.setGridColumns(clamped)
+        }
+    }
+
+    fun setIconSizeDp(sizeDp: Int) {
+        val clamped = sizeDp.coerceIn(50, 68)
+        _uiState.update { it.copy(prefs = it.prefs.copy(iconSizeDp = clamped)) }
+        viewModelScope.launch {
+            prefsRepo.setIconSizeDp(clamped)
+        }
+    }
+
+    fun setShowAppLabels(show: Boolean) {
+        _uiState.update { it.copy(prefs = it.prefs.copy(showAppLabels = show)) }
+        viewModelScope.launch {
+            prefsRepo.setShowAppLabels(show)
         }
     }
 

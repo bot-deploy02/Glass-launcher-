@@ -56,6 +56,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -70,6 +71,7 @@ import com.example.ui.glass.LiquidGlassPill
 import com.example.ui.glass.LiquidGlassSurface
 import com.example.ui.theme.FrostWhite
 import com.example.ui.theme.IosSystemGreen
+import com.example.weather.WeatherLoadState
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
@@ -81,13 +83,14 @@ import kotlin.math.roundToInt
 fun LockScreenOverlay(
     visible: Boolean,
     glassConfig: GlassConfig,
+    weatherState: WeatherLoadState = WeatherLoadState.Loading,
     onUnlock: () -> Unit,
     onShowMessage: (String) -> Unit
 ) {
     AnimatedVisibility(
         visible = visible,
-        enter = fadeIn(spring(stiffness = Spring.StiffnessMediumLow)),
-        exit = fadeOut(spring(stiffness = Spring.StiffnessMedium))
+        enter = fadeIn(spring(stiffness = 420f)),
+        exit = fadeOut(spring(stiffness = 440f))
     ) {
         BackHandler { onUnlock() }
 
@@ -108,17 +111,22 @@ fun LockScreenOverlay(
             }
         }
 
-        val timeText = remember(nowMs) {
-            SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(nowMs))
-        }
-        val dateText = remember(nowMs) {
-            SimpleDateFormat("EEEE, MMMM d", Locale.getDefault()).format(Date(nowMs))
-        }
+        val timeFormatter = remember { SimpleDateFormat("HH:mm", Locale.getDefault()) }
+        val dateFormatter = remember { SimpleDateFormat("EEEE, MMMM d", Locale.getDefault()) }
+        val timeText = remember(nowMs) { timeFormatter.format(Date(nowMs)) }
+        val dateText = remember(nowMs) { dateFormatter.format(Date(nowMs)) }
 
         Box(
             modifier = Modifier
                 .fillMaxSize()
                 .offset { IntOffset(0, offsetY.value.roundToInt()) }
+                .graphicsLayer {
+                    val dragFactor = (1f + offsetY.value / 700f).coerceIn(0.30f, 1f)
+                    alpha = dragFactor
+                    val s = 0.96f + 0.04f * dragFactor
+                    scaleX = s
+                    scaleY = s
+                }
                 .background(
                     Brush.verticalGradient(
                         colors = listOf(
@@ -144,8 +152,8 @@ fun LockScreenOverlay(
                                     offsetY.animateTo(
                                         targetValue = 0f,
                                         animationSpec = spring(
-                                            dampingRatio = 0.65f,
-                                            stiffness = 380f
+                                            dampingRatio = 0.80f,
+                                            stiffness = 440f
                                         )
                                     )
                                 }
@@ -223,16 +231,30 @@ fun LockScreenOverlay(
                             )
                         }
                     }
-                    LiquidGlassSurface(
-                        config = glassConfig,
-                        shape = RoundedCornerShape(20.dp)
-                    ) {
-                        Text(
-                            text = "Overlay • System Lock Active",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = FrostWhite.copy(alpha = 0.85f),
-                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
-                        )
+                    if (weatherState is WeatherLoadState.Ready) {
+                        LiquidGlassSurface(
+                            config = glassConfig,
+                            shape = RoundedCornerShape(20.dp)
+                        ) {
+                            Text(
+                                text = "${weatherState.data.cityName} • ${weatherState.data.currentTempC}°",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = FrostWhite.copy(alpha = 0.92f),
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
+                            )
+                        }
+                    } else {
+                        LiquidGlassSurface(
+                            config = glassConfig,
+                            shape = RoundedCornerShape(20.dp)
+                        ) {
+                            Text(
+                                text = "GlassOS Lock",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = FrostWhite.copy(alpha = 0.85f),
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
+                            )
+                        }
                     }
                 }
 

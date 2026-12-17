@@ -63,6 +63,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -107,6 +108,8 @@ import com.example.ui.theme.FrostWhite
 import com.example.ui.theme.IosSystemBlue
 import kotlin.math.abs
 
+val LocalJigglePhase = compositionLocalOf { 0f }
+
 private val IosLabelShadow = Shadow(
     color = Color.Black.copy(alpha = 0.55f),
     offset = Offset(0f, 1.5f),
@@ -141,29 +144,15 @@ fun SpringAppIconTile(
     val bounceScale by animateFloatAsState(
         targetValue = when {
             isFolderMergeTarget -> 1.12f
-            pressed -> 0.85f
+            pressed -> 0.87f
             else -> 1f
         },
-        animationSpec = spring(dampingRatio = 0.48f, stiffness = 460f),
+        animationSpec = spring(dampingRatio = 0.62f, stiffness = 520f),
         label = "iosIconBounce"
     )
 
-    val jiggleAngle = if (jiggleMode && !isBeingDragged) {
-        val infinite = rememberInfiniteTransition(label = "jiggle")
-        val phase = remember(app.componentName) { if (abs(app.componentName.hashCode()) % 2 == 0) 1f else -1f }
-        val angle by infinite.animateFloat(
-            initialValue = -1.6f * phase,
-            targetValue = 1.6f * phase,
-            animationSpec = infiniteRepeatable(
-                animation = tween(durationMillis = 140, easing = LinearEasing),
-                repeatMode = RepeatMode.Reverse
-            ),
-            label = "jiggleRotation"
-        )
-        angle
-    } else {
-        0f
-    }
+    val sharedJiggle = LocalJigglePhase.current
+    val jiggleDir = remember(app.componentName) { if (abs(app.componentName.hashCode()) % 2 == 0) 1f else -1f }
 
     val effectiveGlassify = prefs.perAppGlassifyOverrides[app.componentName] ?: prefs.globalGlassifyEnabled
     val overrideSpec = prefs.perAppIconOverrides[app.componentName]
@@ -197,7 +186,7 @@ fun SpringAppIconTile(
                     .graphicsLayer {
                         scaleX = bounceScale
                         scaleY = bounceScale
-                        rotationZ = jiggleAngle
+                        rotationZ = if (jiggleMode && !isBeingDragged) sharedJiggle * jiggleDir else 0f
                         alpha = if (isBeingDragged) 0.18f else 1f
                     }
                     .clip(RoundedCornerShape(16.dp))
@@ -339,6 +328,8 @@ fun GlassFolderTile(
     appsByComponent: Map<String, InstalledAppInfo>,
     prefs: LauncherPrefsState,
     processor: GlassifyProcessor,
+    iconSize: Dp = 60.dp,
+    showLabel: Boolean = true,
     jiggleMode: Boolean = false,
     isBeingDragged: Boolean = false,
     isDropTarget: Boolean = false,
@@ -358,26 +349,14 @@ fun GlassFolderTile(
     val bounceScale by animateFloatAsState(
         targetValue = when {
             isDropTarget -> 1.12f
-            pressed -> 0.86f
+            pressed -> 0.88f
             else -> 1f
         },
-        animationSpec = spring(dampingRatio = 0.48f, stiffness = 430f),
+        animationSpec = spring(dampingRatio = 0.62f, stiffness = 500f),
         label = "iosFolderBounce"
     )
-    val jiggleAngle = if (jiggleMode && !isBeingDragged) {
-        val infinite = rememberInfiniteTransition(label = "folderJiggle")
-        val phase = remember(folder.id) { if (abs(folder.id.hashCode()) % 2 == 0) 1f else -1f }
-        val angle by infinite.animateFloat(
-            initialValue = -1.4f * phase,
-            targetValue = 1.4f * phase,
-            animationSpec = infiniteRepeatable(
-                animation = tween(durationMillis = 145, easing = LinearEasing),
-                repeatMode = RepeatMode.Reverse
-            ),
-            label = "folderJiggleRot"
-        )
-        angle
-    } else 0f
+    val sharedJiggle = LocalJigglePhase.current
+    val jiggleDir = remember(folder.id) { if (abs(folder.id.hashCode()) % 2 == 0) 1f else -1f }
 
     var menuExpanded by remember { mutableStateOf(false) }
     var tileCoords by remember { mutableStateOf<LayoutCoordinates?>(null) }
@@ -402,7 +381,7 @@ fun GlassFolderTile(
                     .graphicsLayer {
                         scaleX = bounceScale
                         scaleY = bounceScale
-                        rotationZ = jiggleAngle
+                        rotationZ = if (jiggleMode && !isBeingDragged) sharedJiggle * 0.9f * jiggleDir else 0f
                         alpha = if (isBeingDragged) 0.18f else 1f
                     }
                     .clip(RoundedCornerShape(16.dp))
@@ -483,7 +462,7 @@ fun GlassFolderTile(
                     shape = RoundedCornerShape(16.dp),
                     elevated = true,
                     extraTint = if (isDropTarget) IosSystemBlue.copy(alpha = 0.35f) else null,
-                    modifier = Modifier.size(60.dp)
+                    modifier = Modifier.size(iconSize)
                 ) {
                     Column(
                         modifier = Modifier
@@ -511,20 +490,22 @@ fun GlassFolderTile(
                         }
                     }
                 }
-                Spacer(modifier = Modifier.height(5.dp))
-                Text(
-                    text = folder.title,
-                    style = MaterialTheme.typography.labelMedium.copy(
-                        fontSize = 11.5.sp,
-                        fontWeight = FontWeight.Medium,
-                        shadow = IosLabelShadow
-                    ),
-                    color = FrostWhite,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    textAlign = TextAlign.Center,
-                    modifier = Modifier.widthIn(max = 76.dp)
-                )
+                if (showLabel) {
+                    Spacer(modifier = Modifier.height(5.dp))
+                    Text(
+                        text = folder.title,
+                        style = MaterialTheme.typography.labelMedium.copy(
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.Medium,
+                            shadow = IosLabelShadow
+                        ),
+                        color = FrostWhite,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.widthIn(max = 76.dp)
+                    )
+                }
             }
 
             if (jiggleMode) {
@@ -618,16 +599,8 @@ fun ExpandedGlassFolderOverlay(
 ) {
     AnimatedVisibility(
         visible = folder != null,
-        enter = fadeIn(spring(stiffness = Spring.StiffnessMedium)) +
-            scaleIn(
-                initialScale = 0.72f,
-                animationSpec = spring(dampingRatio = 0.74f, stiffness = 400f)
-            ),
-        exit = fadeOut(spring(stiffness = Spring.StiffnessMedium)) +
-            scaleOut(
-                targetScale = 0.78f,
-                animationSpec = spring(stiffness = 460f)
-            )
+        enter = fadeIn(spring(stiffness = 440f)),
+        exit = fadeOut(spring(stiffness = 480f))
     ) {
         if (folder == null) return@AnimatedVisibility
         BackHandler { onDismiss() }
@@ -635,6 +608,7 @@ fun ExpandedGlassFolderOverlay(
         val focusManager = LocalFocusManager.current
         var draftTitle by remember(folder.id) { mutableStateOf(folder.title) }
         var showAddPicker by remember(folder.id) { mutableStateOf(false) }
+        var editFolderApps by remember(folder.id) { mutableStateOf(false) }
 
         val folderApps = remember(folder.appComponents, appsByComponent) {
             folder.appComponents.mapNotNull { appsByComponent[it] }
@@ -657,6 +631,16 @@ fun ExpandedGlassFolderOverlay(
                 modifier = Modifier
                     .fillMaxWidth()
                     .widthIn(max = 380.dp)
+                    .animateEnterExit(
+                        enter = scaleIn(
+                            initialScale = 0.84f,
+                            animationSpec = spring(dampingRatio = 0.84f, stiffness = 440f)
+                        ) + fadeIn(spring(stiffness = 440f)),
+                        exit = scaleOut(
+                            targetScale = 0.88f,
+                            animationSpec = spring(stiffness = 480f)
+                        ) + fadeOut(spring(stiffness = 480f))
+                    )
                     .clickable(
                         interactionSource = remember { MutableInteractionSource() },
                         indication = null,
@@ -790,14 +774,27 @@ fun ExpandedGlassFolderOverlay(
                                 }
                             }
                         } else {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(bottom = 4.dp),
+                                horizontalArrangement = Arrangement.End
+                            ) {
+                                TextButton(onClick = { editFolderApps = !editFolderApps }) {
+                                    Text(
+                                        text = if (editFolderApps) "Done" else "Remove Apps",
+                                        color = IosSystemBlue
+                                    )
+                                }
+                            }
                             LazyVerticalGrid(
                                 columns = GridCells.Fixed(3),
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .heightIn(min = 240.dp, max = 330.dp),
+                                    .heightIn(min = 220.dp, max = 320.dp),
                                 verticalArrangement = Arrangement.spacedBy(16.dp),
                                 horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                contentPadding = PaddingValues(vertical = 8.dp)
+                                contentPadding = PaddingValues(vertical = 6.dp)
                             ) {
                                 items(folderApps, key = { it.componentName }) { app ->
                                     SpringAppIconTile(
@@ -805,9 +802,13 @@ fun ExpandedGlassFolderOverlay(
                                         prefs = prefs,
                                         processor = processor,
                                         iconSize = 58.dp,
+                                        jiggleMode = editFolderApps,
                                         onLaunch = {
                                             onDismiss()
                                             onLaunchApp(app)
+                                        },
+                                        onTapInJiggleMode = {
+                                            editFolderApps = false
                                         },
                                         onLongPressMenu = {
                                             onDismiss()
@@ -867,7 +868,7 @@ fun IosHomeSearchPill(
     val pressed by interaction.collectIsPressedAsState()
     val scale by animateFloatAsState(
         targetValue = if (pressed) 0.94f else 1f,
-        animationSpec = spring(dampingRatio = 0.55f, stiffness = 420f),
+        animationSpec = spring(dampingRatio = 0.65f, stiffness = 480f),
         label = "iosSearchPillScale"
     )
     LiquidGlassPill(
@@ -963,7 +964,7 @@ fun LiquidGlassDock(
                         app = app,
                         prefs = prefs,
                         processor = processor,
-                        iconSize = 60.dp,
+                        iconSize = prefs.iconSizeDp.coerceIn(52, 64).dp,
                         showLabel = false,
                         jiggleMode = jiggleMode,
                         isBeingDragged = draggingDockComponent == app.componentName,

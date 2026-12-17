@@ -1,6 +1,7 @@
 package com.example.safety
 
 import android.content.Context
+import androidx.compose.runtime.Immutable
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
@@ -34,23 +35,32 @@ enum class GlassWidgetType(val displayName: String, val description: String, val
     STORAGE_MEMORY("Device Telemetry", "Available RAM & internal storage", 4),
     GLASS_NOTE("Glass Note", "Editable pinned reminder card", 4),
     PHOTO_FRAME("Glass Photo", "Pin any photo in liquid glass", 2),
-    STYLE_SWITCHER("Glass Preset", "Tap on Home to cycle blur styles", 2)
+    STYLE_SWITCHER("Glass Preset", "Tap on Home to cycle blur styles", 2),
+    FOCUS_TIMER("Focus Timer", "Interactive countdown timer (5/15/25m)", 2),
+    WORLD_CLOCK("World Clock", "Live London, Tokyo & New York time", 4),
+    QUICK_TOOLS("Quick Actions", "Torch, Wi-Fi, Camera & Control Center", 4),
+    MEDIA_PLAYER("Now Playing", "Interactive playback & live audio controls", 4),
+    HABIT_COUNTER("Daily Counter", "Tap-to-track hydration & daily habit ring", 2)
 }
 
+@Immutable
 sealed class HomeGridItemSpec {
     abstract val id: String
 
+    @Immutable
     data class AppShortcut(
         override val id: String,
         val componentName: String
     ) : HomeGridItemSpec()
 
+    @Immutable
     data class Folder(
         override val id: String,
         val title: String,
         val appComponents: List<String>
     ) : HomeGridItemSpec()
 
+    @Immutable
     data class Widget(
         override val id: String,
         val widgetType: GlassWidgetType,
@@ -58,14 +68,19 @@ sealed class HomeGridItemSpec {
         val glassifyEnabled: Boolean = true,
         val customTintArgb: Long? = null,
         val noteText: String = "Tap to edit note",
-        val photoFileName: String? = null
+        val photoFileName: String? = null,
+        val counterTitle: String = "Hydration",
+        val counterValue: Int = 0,
+        val counterGoal: Int = 8
     ) : HomeGridItemSpec()
 
+    @Immutable
     data class EmptySpace(
         override val id: String
     ) : HomeGridItemSpec()
 }
 
+@Immutable
 data class LauncherPrefsState(
     val glassConfig: GlassConfig = GlassConfig(),
     val selectedIconPackPackage: String? = null,
@@ -82,6 +97,8 @@ data class LauncherPrefsState(
     val dockComponents: List<String> = emptyList(),
     val layoutInitialized: Boolean = false,
     val gridColumns: Int = 4,
+    val iconSizeDp: Int = 60,
+    val showAppLabels: Boolean = true,
     val testReminderDismissed: Boolean = false
 )
 
@@ -146,6 +163,8 @@ class LauncherPreferencesRepository(private val context: Context) {
         val DOCK_JSON = stringPreferencesKey("dock_json")
         val LAYOUT_INITIALIZED = booleanPreferencesKey("layout_initialized")
         val GRID_COLUMNS = intPreferencesKey("grid_columns")
+        val ICON_SIZE_DP = intPreferencesKey("icon_size_dp")
+        val SHOW_APP_LABELS = booleanPreferencesKey("show_app_labels")
         val TEST_REMINDER_DISMISSED = booleanPreferencesKey("test_reminder_dismissed")
     }
 
@@ -194,6 +213,8 @@ class LauncherPreferencesRepository(private val context: Context) {
                 dockComponents = parseStringList(prefs[Keys.DOCK_JSON]),
                 layoutInitialized = prefs[Keys.LAYOUT_INITIALIZED] ?: false,
                 gridColumns = (prefs[Keys.GRID_COLUMNS] ?: 4).coerceIn(4, 5),
+                iconSizeDp = (prefs[Keys.ICON_SIZE_DP] ?: 60).coerceIn(50, 68),
+                showAppLabels = prefs[Keys.SHOW_APP_LABELS] ?: true,
                 testReminderDismissed = prefs[Keys.TEST_REMINDER_DISMISSED] ?: false
             )
         }
@@ -272,6 +293,18 @@ class LauncherPreferencesRepository(private val context: Context) {
     suspend fun setGridColumns(columns: Int) {
         context.launcherDataStore.edit { prefs ->
             prefs[Keys.GRID_COLUMNS] = columns.coerceIn(4, 5)
+        }
+    }
+
+    suspend fun setIconSizeDp(sizeDp: Int) {
+        context.launcherDataStore.edit { prefs ->
+            prefs[Keys.ICON_SIZE_DP] = sizeDp.coerceIn(50, 68)
+        }
+    }
+
+    suspend fun setShowAppLabels(show: Boolean) {
+        context.launcherDataStore.edit { prefs ->
+            prefs[Keys.SHOW_APP_LABELS] = show
         }
     }
 
@@ -423,6 +456,9 @@ class LauncherPreferencesRepository(private val context: Context) {
                                 } else null
                                 val note = obj.optString("noteText", "Tap to edit note")
                                 val photo = obj.optString("photoFileName", "").takeIf { it.isNotBlank() }
+                                val counterTitle = obj.optString("counterTitle", "Hydration").ifBlank { "Hydration" }
+                                val counterValue = obj.optInt("counterValue", 0).coerceAtLeast(0)
+                                val counterGoal = obj.optInt("counterGoal", 8).coerceIn(1, 99)
                                 add(
                                     HomeGridItemSpec.Widget(
                                         id = id,
@@ -431,7 +467,10 @@ class LauncherPreferencesRepository(private val context: Context) {
                                         glassifyEnabled = glassify,
                                         customTintArgb = tint,
                                         noteText = note,
-                                        photoFileName = photo
+                                        photoFileName = photo,
+                                        counterTitle = counterTitle,
+                                        counterValue = counterValue,
+                                        counterGoal = counterGoal
                                     )
                                 )
                             } else if (type == "spacer") {
@@ -477,6 +516,9 @@ class LauncherPreferencesRepository(private val context: Context) {
                         if (!item.photoFileName.isNullOrBlank()) {
                             obj.put("photoFileName", item.photoFileName)
                         }
+                        obj.put("counterTitle", item.counterTitle)
+                        obj.put("counterValue", item.counterValue)
+                        obj.put("counterGoal", item.counterGoal)
                     }
                     is HomeGridItemSpec.EmptySpace -> {
                         obj.put("type", "spacer")
@@ -509,7 +551,10 @@ class LauncherPreferencesRepository(private val context: Context) {
                                 obj.optLong("customTintArgb")
                             } else null,
                             noteText = obj.optString("noteText", "Tap to edit note"),
-                            photoFileName = obj.optString("photoFileName", "").takeIf { it.isNotBlank() }
+                            photoFileName = obj.optString("photoFileName", "").takeIf { it.isNotBlank() },
+                            counterTitle = obj.optString("counterTitle", "Hydration").ifBlank { "Hydration" },
+                            counterValue = obj.optInt("counterValue", 0).coerceAtLeast(0),
+                            counterGoal = obj.optInt("counterGoal", 8).coerceIn(1, 99)
                         )
                     )
                 }
@@ -531,6 +576,9 @@ class LauncherPreferencesRepository(private val context: Context) {
             if (!item.photoFileName.isNullOrBlank()) {
                 obj.put("photoFileName", item.photoFileName)
             }
+            obj.put("counterTitle", item.counterTitle)
+            obj.put("counterValue", item.counterValue)
+            obj.put("counterGoal", item.counterGoal)
             arr.put(obj)
         }
         return arr.toString()

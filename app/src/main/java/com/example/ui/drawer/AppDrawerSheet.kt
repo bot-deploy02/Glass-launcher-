@@ -65,14 +65,23 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import android.content.Intent
+import android.net.Uri
+import androidx.compose.material.icons.rounded.Calculate
+import androidx.compose.material.icons.rounded.Public
+import androidx.compose.ui.platform.LocalContext
 import com.example.icons.GlassAppIcon
 import com.example.icons.GlassifyProcessor
 import com.example.icons.InstalledAppInfo
+import com.example.safety.CrashGuard
 import com.example.ui.LauncherUiState
 import com.example.ui.glass.LiquidGlassDivider
 import com.example.ui.glass.LiquidGlassSurface
 import com.example.ui.theme.FrostWhite
+import com.example.ui.theme.IceCyan
 import com.example.ui.theme.IosSystemBlue
+import kotlinx.coroutines.delay
+import java.text.DecimalFormat
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -86,23 +95,19 @@ fun AppDrawerSheet(
 ) {
     AnimatedVisibility(
         visible = visible,
-        enter = slideInVertically(
-            initialOffsetY = { -it / 5 },
-            animationSpec = spring(dampingRatio = 0.86f, stiffness = 350f)
-        ) + fadeIn(spring(dampingRatio = 0.9f, stiffness = 350f)),
-        exit = slideOutVertically(
-            targetOffsetY = { -it / 6 },
-            animationSpec = spring(dampingRatio = 0.9f, stiffness = 380f)
-        ) + fadeOut(spring(stiffness = 380f))
+        enter = fadeIn(spring(stiffness = 420f)),
+        exit = fadeOut(spring(stiffness = 460f))
     ) {
         BackHandler { onDismiss() }
 
+        val context = LocalContext.current
         val prefs = uiState.prefs
         var query by remember { mutableStateOf("") }
         val focusRequester = remember { FocusRequester() }
 
         LaunchedEffect(visible) {
             if (visible) {
+                delay(75L)
                 runCatching { focusRequester.requestFocus() }
             } else {
                 query = ""
@@ -111,6 +116,10 @@ fun AppDrawerSheet(
 
         val suggestions = remember(uiState.installedApps) {
             uiState.installedApps.take(4)
+        }
+
+        val mathResult = remember(query) {
+            evaluateSpotlightMath(query)
         }
 
         val filteredApps = remember(uiState.installedApps, query) {
@@ -142,6 +151,16 @@ fun AppDrawerSheet(
                 modifier = Modifier
                     .fillMaxWidth()
                     .widthIn(max = 580.dp)
+                    .animateEnterExit(
+                        enter = slideInVertically(
+                            initialOffsetY = { -it / 6 },
+                            animationSpec = spring(dampingRatio = 0.88f, stiffness = 420f)
+                        ),
+                        exit = slideOutVertically(
+                            targetOffsetY = { -it / 6 },
+                            animationSpec = spring(stiffness = 460f)
+                        )
+                    )
                     .clickable(
                         interactionSource = remember { MutableInteractionSource() },
                         indication = null,
@@ -281,6 +300,50 @@ fun AppDrawerSheet(
                     Spacer(modifier = Modifier.height(14.dp))
                 }
 
+                // Instant Math Result Card in Spotlight
+                if (mathResult != null) {
+                    LiquidGlassSurface(
+                        config = prefs.glassConfig,
+                        shape = RoundedCornerShape(22.dp),
+                        elevated = true,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(bottom = 12.dp)
+                            .clip(RoundedCornerShape(22.dp))
+                            .clickable { query = mathResult }
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Calculate,
+                                    contentDescription = "Calculator Result",
+                                    tint = IceCyan,
+                                    modifier = Modifier.size(22.dp)
+                                )
+                                Text(
+                                    text = "= $mathResult",
+                                    style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.SemiBold),
+                                    color = FrostWhite
+                                )
+                            }
+                            Text(
+                                text = "Tap to use",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = FrostWhite.copy(alpha = 0.65f)
+                            )
+                        }
+                    }
+                }
+
                 // Alphabetical Glass Results List (exact iOS Spotlight / A-Z list style)
                 LiquidGlassSurface(
                     config = prefs.glassConfig,
@@ -292,12 +355,55 @@ fun AppDrawerSheet(
                         .weight(1f)
                 ) {
                     if (filteredApps.isEmpty()) {
-                        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(24.dp),
+                            verticalArrangement = Arrangement.Center,
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
                             Text(
-                                text = "No Results",
+                                text = if (mathResult != null) "Calculated above" else "No matching apps",
                                 style = MaterialTheme.typography.titleMedium,
-                                color = FrostWhite.copy(alpha = 0.7f)
+                                color = FrostWhite.copy(alpha = 0.78f)
                             )
+                            if (query.isNotBlank()) {
+                                Spacer(modifier = Modifier.height(14.dp))
+                                LiquidGlassSurface(
+                                    config = prefs.glassConfig,
+                                    shape = CircleShape,
+                                    modifier = Modifier
+                                        .clip(CircleShape)
+                                        .clickable {
+                                            CrashGuard.safeCall("spotlight_web", Unit) {
+                                                val url = "https://www.google.com/search?q=" + Uri.encode(query.trim())
+                                                val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
+                                                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                                }
+                                                context.startActivity(intent)
+                                            }
+                                            onDismiss()
+                                        }
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Public,
+                                            contentDescription = null,
+                                            tint = IosSystemBlue,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                        Text(
+                                            text = "Search Web for \"${query.trim()}\"",
+                                            style = MaterialTheme.typography.labelLarge,
+                                            color = FrostWhite
+                                        )
+                                    }
+                                }
+                            }
                         }
                     } else {
                         LazyColumn(
@@ -355,5 +461,72 @@ fun AppDrawerSheet(
                 }
             }
         }
+    }
+}
+
+private fun evaluateSpotlightMath(raw: String): String? {
+    val clean = raw.replace(" ", "").trim()
+    if (clean.length < 3 || clean.none { it in charArrayOf('+', '-', '*', '/', 'x', 'X') }) {
+        return null
+    }
+    val expr = clean.replace('x', '*').replace('X', '*')
+    return try {
+        var pos = 0
+        fun peek(): Char? = if (pos < expr.length) expr[pos] else null
+
+        lateinit var parseExpr: () -> Double
+        fun parseFactor(): Double {
+            if (peek() == '-') {
+                pos++
+                return -parseFactor()
+            }
+            if (peek() == '+') {
+                pos++
+                return parseFactor()
+            }
+            if (peek() == '(') {
+                pos++
+                val v = parseExpr()
+                if (peek() != ')') throw IllegalArgumentException("Missing ')'")
+                pos++
+                return v
+            }
+            val start = pos
+            while (peek()?.let { it.isDigit() || it == '.' } == true) {
+                pos++
+            }
+            if (pos == start) throw IllegalArgumentException("Expected number")
+            return expr.substring(start, pos).toDouble()
+        }
+
+        fun parseTerm(): Double {
+            var v = parseFactor()
+            while (peek() == '*' || peek() == '/') {
+                val op = expr[pos++]
+                val rhs = parseFactor()
+                v = if (op == '*') v * rhs else {
+                    if (rhs == 0.0) throw IllegalArgumentException("Div by zero")
+                    v / rhs
+                }
+            }
+            return v
+        }
+
+        parseExpr = {
+            var v = parseTerm()
+            while (peek() == '+' || peek() == '-') {
+                val op = expr[pos++]
+                val rhs = parseTerm()
+                v = if (op == '+') v + rhs else v - rhs
+            }
+            v
+        }
+
+        val value = parseExpr()
+        if (pos != expr.length || value.isNaN() || value.isInfinite()) return null
+        val fmt = DecimalFormat("#.######")
+        fmt.format(value)
+    } catch (_: Throwable) {
+        null
     }
 }

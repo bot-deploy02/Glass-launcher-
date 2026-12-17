@@ -12,6 +12,8 @@ import android.graphics.RadialGradient
 import android.graphics.RectF
 import android.graphics.Shader
 import android.util.LruCache
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
@@ -28,6 +30,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -42,7 +45,7 @@ import kotlin.math.sin
 
 class GlassifyProcessor(private val repository: IconPackRepository) {
 
-    private val iconCache = LruCache<String, ImageBitmap>(240)
+    private val iconCache = LruCache<String, ImageBitmap>(360)
     @Volatile
     private var cachedSettingsBitmap: Bitmap? = null
 
@@ -433,12 +436,17 @@ fun GlassAppIcon(
     }
 
     val currentBitmap = bitmap
+    val revealedAlpha by animateFloatAsState(
+        targetValue = if (currentBitmap != null) 1f else 0f,
+        animationSpec = tween(durationMillis = if (initialBitmap != null) 0 else 160),
+        label = "iconRevealAlpha"
+    )
     if (currentBitmap != null) {
         Image(
             bitmap = currentBitmap,
             contentDescription = app.label,
             contentScale = ContentScale.Fit,
-            modifier = modifier
+            modifier = modifier.graphicsLayer { alpha = revealedAlpha }
         )
     } else {
         val fallbackColor = remember(app.packageName) {

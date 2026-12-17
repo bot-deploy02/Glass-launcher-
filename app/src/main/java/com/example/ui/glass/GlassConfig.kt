@@ -63,6 +63,26 @@ enum class GlassPreset(
         refractionIntensity = 0.72f,
         specularHighlightAlpha = 0.92f,
         cornerRadiusDp = 28f
+    ),
+    SOLAR_AMBER(
+        displayName = "Solar Amber",
+        subtitle = "Warm sunset gold liquid glow",
+        blurRadiusDp = 20f,
+        translucencyAlpha = 0.28f,
+        tintColorArgb = 0xFFFFB74D,
+        refractionIntensity = 0.78f,
+        specularHighlightAlpha = 0.80f,
+        cornerRadiusDp = 26f
+    ),
+    ROSE_QUARTZ(
+        displayName = "Rose Quartz",
+        subtitle = "Soft iridescent coral-rose glass",
+        blurRadiusDp = 20f,
+        translucencyAlpha = 0.26f,
+        tintColorArgb = 0xFFFF80AB,
+        refractionIntensity = 0.76f,
+        specularHighlightAlpha = 0.82f,
+        cornerRadiusDp = 28f
     )
 }
 
@@ -71,7 +91,9 @@ enum class GlassTintOption(val displayName: String, val argb: Long) {
     PURE_FROST("Pure Frost", 0xFFF5FAFF),
     DEEP_NAVY("Obsidian", 0xFF101C36),
     AURORA_MINT("Aurora", 0xFF5CF2D6),
-    VIOLET_PRISM("Prism Violet", 0xFFB89CFF)
+    VIOLET_PRISM("Prism Violet", 0xFFB89CFF),
+    AMBER_GOLD("Solar Amber", 0xFFFFB74D),
+    ROSE_QUARTZ("Rose Quartz", 0xFFFF80AB)
 }
 
 enum class BackdropMode(val displayName: String) {

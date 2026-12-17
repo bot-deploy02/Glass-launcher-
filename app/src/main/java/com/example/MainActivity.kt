@@ -218,7 +218,8 @@ class MainActivity : ComponentActivity() {
                             onSetWeatherCity = viewModel::setWeatherCity,
                             onRefreshWeather = { viewModel.refreshWeather() },
                             onDismissSafeMode = viewModel::dismissSafeModeBanner,
-                            onResetSafeDefaults = viewModel::resetGlassAndModules
+                            onResetSafeDefaults = viewModel::resetGlassAndModules,
+                            onOpenSettings = viewModel::openSettings
                         )
 
                         ExpandedGlassFolderOverlay(
@@ -346,6 +347,8 @@ class MainActivity : ComponentActivity() {
                                 }
                             },
                             onSetGridColumns = viewModel::setGridColumns,
+                            onSetIconSizeDp = viewModel::setIconSizeDp,
+                            onSetShowAppLabels = viewModel::setShowAppLabels,
                             onEnterJiggleMode = { viewModel.setJiggleEditMode(true) },
                             onSetControlCenterEnabled = viewModel::setControlCenterEnabled,
                             onSetReplaceSystemControlCenter = viewModel::setReplaceSystemControlCenter,
@@ -385,6 +388,7 @@ class MainActivity : ComponentActivity() {
                         LockScreenOverlay(
                             visible = uiState.lockScreenOpen && uiState.prefs.lockScreenEnabled,
                             glassConfig = glassConfig,
+                            weatherState = uiState.weatherState,
                             onUnlock = { viewModel.setLockScreenOpen(false) },
                             onShowMessage = viewModel::showToast
                         )

@@ -1,5 +1,6 @@
 package com.example.weather
 
+import androidx.compose.runtime.Immutable
 import com.example.safety.CrashGuard
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -9,12 +10,14 @@ import java.net.URL
 import java.net.URLEncoder
 import kotlin.math.roundToInt
 
+@Immutable
 data class HourlyForecastPoint(
     val hourLabel: String,
     val tempCelsius: Int,
     val weatherCode: Int
 )
 
+@Immutable
 data class LiveWeatherData(
     val cityName: String,
     val currentTempC: Int,
@@ -25,9 +28,12 @@ data class LiveWeatherData(
     val hourly: List<HourlyForecastPoint>
 )
 
+@Immutable
 sealed class WeatherLoadState {
     data object Loading : WeatherLoadState()
+    @Immutable
     data class Ready(val data: LiveWeatherData) : WeatherLoadState()
+    @Immutable
     data class Unavailable(val cityName: String, val reason: String) : WeatherLoadState()
 }
 

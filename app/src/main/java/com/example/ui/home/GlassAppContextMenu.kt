@@ -76,18 +76,8 @@ fun GlassAppContextMenuOverlay(
 
     AnimatedVisibility(
         visible = target != null,
-        enter = fadeIn(spring(stiffness = Spring.StiffnessMedium)) +
-            scaleIn(
-                initialScale = 0.82f,
-                transformOrigin = TransformOrigin(0.5f, originY),
-                animationSpec = spring(dampingRatio = 0.80f, stiffness = 420f)
-            ),
-        exit = fadeOut(spring(stiffness = Spring.StiffnessMediumLow)) +
-            scaleOut(
-                targetScale = 0.86f,
-                transformOrigin = TransformOrigin(0.5f, originY),
-                animationSpec = spring(stiffness = 460f)
-            )
+        enter = fadeIn(spring(stiffness = 460f)),
+        exit = fadeOut(spring(stiffness = 480f))
     ) {
         if (target == null) return@AnimatedVisibility
         BackHandler { onDismiss() }
@@ -144,6 +134,18 @@ fun GlassAppContextMenuOverlay(
                 modifier = Modifier
                     .offset { offset }
                     .width(menuWidthDp)
+                    .animateEnterExit(
+                        enter = scaleIn(
+                            initialScale = 0.82f,
+                            transformOrigin = TransformOrigin(0.5f, originY),
+                            animationSpec = spring(dampingRatio = 0.84f, stiffness = 440f)
+                        ) + fadeIn(spring(stiffness = 440f)),
+                        exit = scaleOut(
+                            targetScale = 0.88f,
+                            transformOrigin = TransformOrigin(0.5f, originY),
+                            animationSpec = spring(stiffness = 480f)
+                        ) + fadeOut(spring(stiffness = 480f))
+                    )
                     .clickable(
                         interactionSource = remember { MutableInteractionSource() },
                         indication = null,

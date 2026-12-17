@@ -77,14 +77,8 @@ fun GlassWidgetGallerySheet(
 ) {
     AnimatedVisibility(
         visible = visible,
-        enter = slideInVertically(
-            initialOffsetY = { it / 2 },
-            animationSpec = spring(dampingRatio = 0.82f, stiffness = 400f)
-        ) + fadeIn(spring(stiffness = Spring.StiffnessMedium)),
-        exit = slideOutVertically(
-            targetOffsetY = { it },
-            animationSpec = spring(stiffness = 460f)
-        ) + fadeOut()
+        enter = fadeIn(spring(stiffness = 440f)),
+        exit = fadeOut(spring(stiffness = 480f))
     ) {
         BackHandler { onDismiss() }
 
@@ -114,6 +108,16 @@ fun GlassWidgetGallerySheet(
                 modifier = Modifier
                     .fillMaxSize()
                     .widthIn(max = 580.dp)
+                    .animateEnterExit(
+                        enter = slideInVertically(
+                            initialOffsetY = { it / 2 },
+                            animationSpec = spring(dampingRatio = 0.88f, stiffness = 420f)
+                        ),
+                        exit = slideOutVertically(
+                            targetOffsetY = { it },
+                            animationSpec = spring(stiffness = 480f)
+                        )
+                    )
                     .clickable(
                         interactionSource = remember { MutableInteractionSource() },
                         indication = null,

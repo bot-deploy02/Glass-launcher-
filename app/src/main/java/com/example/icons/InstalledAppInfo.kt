@@ -23,24 +23,29 @@ data class InstalledAppInfo(
     val isSystemApp: Boolean = false,
     val isBuiltInSettings: Boolean = false
 ) {
-    val category: IosAppCategory
-        get() {
-            val hay = "${packageName.lowercase()} ${label.lowercase()}"
-            return when {
-                isBuiltInSettings -> IosAppCategory.UTILITIES
-                hay.contains("msg") || hay.contains("dialer") || hay.contains("phone") ||
-                    hay.contains("chat") || hay.contains("mail") || hay.contains("contact") ||
-                    hay.contains("whats") || hay.contains("tele") || hay.contains("discord") ||
-                    hay.contains("insta") || hay.contains("social") -> IosAppCategory.SOCIAL
-                hay.contains("cam") || hay.contains("photo") || hay.contains("gallery") ||
-                    hay.contains("music") || hay.contains("video") || hay.contains("media") ||
-                    hay.contains("youtube") || hay.contains("spotify") || hay.contains("play") -> IosAppCategory.CREATIVITY
-                hay.contains("cal") || hay.contains("note") || hay.contains("doc") ||
-                    hay.contains("drive") || hay.contains("chrome") || hay.contains("browser") ||
-                    hay.contains("clock") || hay.contains("office") || hay.contains("work") -> IosAppCategory.PRODUCTIVITY
-                else -> IosAppCategory.UTILITIES
-            }
+    val category: IosAppCategory = computeCategory(packageName, label, isBuiltInSettings)
+
+    private fun computeCategory(
+        pkg: String,
+        appLabel: String,
+        builtInSettings: Boolean
+    ): IosAppCategory {
+        if (builtInSettings) return IosAppCategory.UTILITIES
+        val hay = "${pkg.lowercase()} ${appLabel.lowercase()}"
+        return when {
+            hay.contains("msg") || hay.contains("dialer") || hay.contains("phone") ||
+                hay.contains("chat") || hay.contains("mail") || hay.contains("contact") ||
+                hay.contains("whats") || hay.contains("tele") || hay.contains("discord") ||
+                hay.contains("insta") || hay.contains("social") -> IosAppCategory.SOCIAL
+            hay.contains("cam") || hay.contains("photo") || hay.contains("gallery") ||
+                hay.contains("music") || hay.contains("video") || hay.contains("media") ||
+                hay.contains("youtube") || hay.contains("spotify") || hay.contains("play") -> IosAppCategory.CREATIVITY
+            hay.contains("cal") || hay.contains("note") || hay.contains("doc") ||
+                hay.contains("drive") || hay.contains("chrome") || hay.contains("browser") ||
+                hay.contains("clock") || hay.contains("office") || hay.contains("work") -> IosAppCategory.PRODUCTIVITY
+            else -> IosAppCategory.UTILITIES
         }
+    }
 }
 
 @Immutable

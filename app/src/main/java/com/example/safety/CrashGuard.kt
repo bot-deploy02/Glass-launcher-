@@ -2,8 +2,10 @@ package com.example.safety
 
 import android.content.Context
 import android.util.Log
+import androidx.compose.runtime.Immutable
 import java.util.concurrent.CopyOnWriteArrayList
 
+@Immutable
 data class SafetyStatus(
     val safeModeActive: Boolean = false,
     val recoveryReason: String? = null,

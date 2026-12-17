@@ -60,6 +60,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -102,6 +103,7 @@ fun TodayViewPage(
     onLaunchApp: (InstalledAppInfo) -> Unit,
     onSetWeatherCity: (String) -> Unit,
     onRefreshWeather: () -> Unit,
+    onOpenControlCenter: () -> Unit,
     onCycleGlassPreset: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -119,6 +121,21 @@ fun TodayViewPage(
         BackHandler { onSetTodayEditMode(false) }
     }
 
+    val sharedTodayJiggle = if (todayEditMode) {
+        val infinite = rememberInfiniteTransition(label = "sharedTodayJiggle")
+        val phase by infinite.animateFloat(
+            initialValue = -1.4f,
+            targetValue = 1.4f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 145, easing = LinearEasing),
+                repeatMode = RepeatMode.Reverse
+            ),
+            label = "sharedTodayJiggleAngle"
+        )
+        phase
+    } else 0f
+
+    CompositionLocalProvider(LocalJigglePhase provides sharedTodayJiggle) {
     Column(
         modifier = modifier
             .fillMaxSize()
@@ -255,6 +272,7 @@ fun TodayViewPage(
                         onRemoveWidget = { onRemoveTodayWidget(widget.id) },
                         onOpenCityDialog = { showCityDialog = true },
                         onRefreshWeather = onRefreshWeather,
+                        onOpenControlCenter = onOpenControlCenter,
                         onCycleGlassPreset = onCycleGlassPreset
                     )
                 }
@@ -287,6 +305,7 @@ fun TodayViewPage(
                 }
             }
         }
+    }
     }
 
     if (showCityDialog) {
@@ -341,6 +360,7 @@ private fun TodayViewWidgetTile(
     onRemoveWidget: () -> Unit,
     onOpenCityDialog: () -> Unit,
     onRefreshWeather: () -> Unit,
+    onOpenControlCenter: () -> Unit,
     onCycleGlassPreset: () -> Unit
 ) {
     val prefs = uiState.prefs
@@ -349,27 +369,17 @@ private fun TodayViewWidgetTile(
     val pressed by interaction.collectIsPressedAsState()
     val bounceScale by animateFloatAsState(
         targetValue = if (pressed) 0.96f else 1f,
-        animationSpec = spring(dampingRatio = 0.54f, stiffness = 420f),
+        animationSpec = spring(dampingRatio = 0.65f, stiffness = 480f),
         label = "todayWidgetBounce"
     )
 
-    val jiggleAngle = if (editMode) {
-        val infinite = rememberInfiniteTransition(label = "todayJiggle")
-        val phase = remember(widget.id) { if (abs(widget.id.hashCode()) % 2 == 0) 1f else -1f }
-        val angle by infinite.animateFloat(
-            initialValue = -0.8f * phase,
-            targetValue = 0.8f * phase,
-            animationSpec = infiniteRepeatable(
-                animation = tween(durationMillis = 150, easing = LinearEasing),
-                repeatMode = RepeatMode.Reverse
-            ),
-            label = "todayJiggleRot"
-        )
-        angle
-    } else 0f
+    val sharedJiggle = LocalJigglePhase.current
+    val jiggleDir = remember(widget.id) { if (abs(widget.id.hashCode()) % 2 == 0) 1f else -1f }
+    val jiggleAngle = if (editMode) sharedJiggle * 0.55f * jiggleDir else 0f
 
     var showOptionsDialog by remember { mutableStateOf(false) }
     var showEditNoteDialog by remember { mutableStateOf(false) }
+    var showHabitConfigDialog by remember { mutableStateOf(false) }
 
     val photoPicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia()
@@ -387,9 +397,14 @@ private fun TodayViewWidgetTile(
             GlassWidgetType.BATTERY,
             GlassWidgetType.CALENDAR,
             GlassWidgetType.PHOTO_FRAME,
-            GlassWidgetType.STYLE_SWITCHER -> 156.dp
+            GlassWidgetType.STYLE_SWITCHER,
+            GlassWidgetType.FOCUS_TIMER,
+            GlassWidgetType.HABIT_COUNTER -> 156.dp
             GlassWidgetType.STORAGE_MEMORY,
-            GlassWidgetType.GLASS_NOTE -> 148.dp
+            GlassWidgetType.GLASS_NOTE,
+            GlassWidgetType.WORLD_CLOCK,
+            GlassWidgetType.QUICK_TOOLS,
+            GlassWidgetType.MEDIA_PLAYER -> 148.dp
         }
     }
 
@@ -419,6 +434,7 @@ private fun TodayViewWidgetTile(
             when (widget.widgetType) {
                 GlassWidgetType.WEATHER -> onOpenCityDialog()
                 GlassWidgetType.GLASS_NOTE -> showEditNoteDialog = true
+                GlassWidgetType.HABIT_COUNTER -> showHabitConfigDialog = true
                 GlassWidgetType.PHOTO_FRAME -> photoPicker.launch(
                     PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
                 )
@@ -496,6 +512,23 @@ private fun TodayViewWidgetTile(
                     GlassWidgetType.GLASS_NOTE -> NoteWidgetBody(widget.noteText)
                     GlassWidgetType.PHOTO_FRAME -> PhotoWidgetBody(widget.photoFileName, iconRepository)
                     GlassWidgetType.STYLE_SWITCHER -> StyleSwitcherWidgetBody(glassConfig)
+                    GlassWidgetType.FOCUS_TIMER -> FocusTimerWidgetBody()
+                    GlassWidgetType.WORLD_CLOCK -> WorldClockWidgetBody()
+                    GlassWidgetType.QUICK_TOOLS -> QuickToolsWidgetBody(onOpenControlCenter = onOpenControlCenter)
+                    GlassWidgetType.MEDIA_PLAYER -> MediaPlayerWidgetBody()
+                    GlassWidgetType.HABIT_COUNTER -> HabitCounterWidgetBody(
+                        widget = widget,
+                        onIncrement = {
+                            onUpdateWidget(widget.id) { cur ->
+                                cur.copy(counterValue = (cur.counterValue + 1).coerceAtMost(99))
+                            }
+                        },
+                        onDecrement = {
+                            onUpdateWidget(widget.id) { cur ->
+                                cur.copy(counterValue = (cur.counterValue - 1).coerceAtLeast(0))
+                            }
+                        }
+                    )
                 }
             }
         }
@@ -547,6 +580,60 @@ private fun TodayViewWidgetTile(
             dismissButton = {
                 TextButton(onClick = { showEditNoteDialog = false }) {
                     Text("Cancel")
+                }
+            }
+        )
+    }
+
+    if (showHabitConfigDialog) {
+        var titleDraft by remember(widget.counterTitle) { mutableStateOf(widget.counterTitle) }
+        var goalDraft by remember(widget.counterGoal) { mutableStateOf(widget.counterGoal.toString()) }
+        AlertDialog(
+            onDismissRequest = { showHabitConfigDialog = false },
+            title = { Text("Daily Counter Settings") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    OutlinedTextField(
+                        value = titleDraft,
+                        onValueChange = { titleDraft = it.take(18) },
+                        label = { Text("Habit Label") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    OutlinedTextField(
+                        value = goalDraft,
+                        onValueChange = { next -> goalDraft = next.filter { it.isDigit() }.take(2) },
+                        label = { Text("Daily Target (1–99)") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            },
+            confirmButton = {
+                Button(onClick = {
+                    val goal = goalDraft.toIntOrNull()?.coerceIn(1, 99) ?: 8
+                    onUpdateWidget(widget.id) {
+                        it.copy(
+                            counterTitle = titleDraft.trim().ifBlank { "Hydration" },
+                            counterGoal = goal
+                        )
+                    }
+                    showHabitConfigDialog = false
+                }) {
+                    Text("Save")
+                }
+            },
+            dismissButton = {
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    TextButton(onClick = {
+                        onUpdateWidget(widget.id) { it.copy(counterValue = 0) }
+                        showHabitConfigDialog = false
+                    }) {
+                        Text("Reset Count")
+                    }
+                    TextButton(onClick = { showHabitConfigDialog = false }) {
+                        Text("Cancel")
+                    }
                 }
             }
         )

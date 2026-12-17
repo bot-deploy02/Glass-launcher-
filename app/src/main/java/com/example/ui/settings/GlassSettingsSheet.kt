@@ -125,6 +125,8 @@ fun GlassSettingsSheet(
     onClearVideoWallpaper: () -> Unit,
     onApplySystemLiveWallpaper: () -> Unit,
     onSetGridColumns: (Int) -> Unit,
+    onSetIconSizeDp: (Int) -> Unit,
+    onSetShowAppLabels: (Boolean) -> Unit,
     onEnterJiggleMode: () -> Unit,
     onSetControlCenterEnabled: (Boolean) -> Unit,
     onSetReplaceSystemControlCenter: (Boolean) -> Unit,
@@ -139,12 +141,12 @@ fun GlassSettingsSheet(
         visible = visible,
         enter = slideInHorizontally(
             initialOffsetX = { it },
-            animationSpec = spring(dampingRatio = 0.86f, stiffness = 420f)
-        ) + fadeIn(spring(stiffness = Spring.StiffnessMedium)),
+            animationSpec = spring(dampingRatio = 0.90f, stiffness = 440f)
+        ) + fadeIn(spring(stiffness = 440f)),
         exit = slideOutHorizontally(
             targetOffsetX = { it },
-            animationSpec = spring(stiffness = 460f)
-        ) + fadeOut()
+            animationSpec = spring(stiffness = 480f)
+        ) + fadeOut(spring(stiffness = 480f))
     ) {
         BackHandler { onDismiss() }
 
@@ -430,8 +432,8 @@ fun GlassSettingsSheet(
                                     color = FrostWhite
                                 )
                                 Spacer(modifier = Modifier.height(8.dp))
-                                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                                    GlassTintOption.entries.forEach { option ->
+                                LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                                    items(GlassTintOption.entries) { option ->
                                         val selected = glass.tintColorArgb == option.argb
                                         Box(
                                             modifier = Modifier
@@ -672,6 +674,54 @@ fun GlassSettingsSheet(
                                     }
                                 }
                             }
+
+                            IosSeparator()
+
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 16.dp, vertical = 10.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    IosIconBadge(Icons.Rounded.Apps, IosSystemTeal)
+                                    Spacer(modifier = Modifier.width(12.dp))
+                                    Text(
+                                        text = "Icon Size",
+                                        style = MaterialTheme.typography.bodyLarge,
+                                        color = FrostWhite
+                                    )
+                                }
+                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    listOf("S" to 52, "M" to 60, "L" to 66).forEach { (label, dpVal) ->
+                                        FilterChip(
+                                            selected = prefs.iconSizeDp == dpVal,
+                                            onClick = { onSetIconSizeDp(dpVal) },
+                                            label = { Text(label) },
+                                            colors = FilterChipDefaults.filterChipColors(
+                                                selectedContainerColor = IosSystemBlue.copy(alpha = 0.25f),
+                                                selectedLabelColor = FrostWhite,
+                                                containerColor = Color.White.copy(alpha = 0.08f),
+                                                labelColor = FrostWhite.copy(alpha = 0.8f)
+                                            ),
+                                            modifier = Modifier.testTag("icon_size_${label.lowercase()}_chip")
+                                        )
+                                    }
+                                }
+                            }
+
+                            IosSeparator()
+
+                            IosToggleRow(
+                                icon = Icons.Rounded.AutoAwesome,
+                                iconColor = IosSystemBlue,
+                                title = "Show App Labels",
+                                subtitle = "Turn off for a clean minimal iOS Home look",
+                                checked = prefs.showAppLabels,
+                                onCheckedChange = onSetShowAppLabels,
+                                testTag = "show_app_labels_switch"
+                            )
 
                             IosSeparator()
 
